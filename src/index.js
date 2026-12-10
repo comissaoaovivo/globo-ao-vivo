@@ -11,6 +11,7 @@
 // o mesmo clique duas vezes.
 
 import { notificarTodos } from "./push.js";
+import { receberVenda, integracoes, conectarML } from "./vendas.js";
 
 const COOKIE = "globo";
 const DIAS_LOGIN = 30;
@@ -150,7 +151,8 @@ async function registrarClique(req, env, ctx) {
 
 async function listarEventos(req, env) {
   const desde = Math.max(0, parseInt(new URL(req.url).searchParams.get("desde") || "0", 10) || 0);
-  const campos = "id, ts, tipo, produto, valor, cidade, uf, estado, pais, lat, lon, origem, categoria";
+  const campos = "id, ts, tipo, produto, valor, cidade, uf, estado, pais, lat, lon, origem, categoria, site,"
+    + " (SELECT comissao FROM vendas WHERE vendas.chave = eventos.chave AND eventos.tipo = 'venda') AS comissao";
   const { results } = desde
     ? await env.DB.prepare(`SELECT ${campos} FROM eventos WHERE id > ? ORDER BY id ASC LIMIT 50`).bind(desde).all()
     : await env.DB.prepare(`SELECT ${campos} FROM eventos ORDER BY id DESC LIMIT 12`).all();
@@ -165,7 +167,8 @@ async function listarEventos(req, env) {
     if (s.tipo === "venda") { hoje.vendas = s.n; hoje.valorVendas = s.total; }
   }
   const cfg = await lerConfig(env);
-  return json({ eventos, hoje, comissao: cfg.comissao, categorias: cfg.categorias, meta: cfg.meta, loja: env.NOME_LOJA || "", vapid: env.VAPID_PUBLICA || "", agora: Date.now() });
+  return json({ eventos, hoje, comissao: cfg.comissao, categorias: cfg.categorias, meta: cfg.meta, loja: cfg.nomeLoja || env.NOME_LOJA || "",
+    aparencia: { tema: cfg.tema || "real", cor: cfg.cor || "", logoV: cfg.logoV || 0 }, vapid: env.VAPID_PUBLICA || "", agora: Date.now() });
 }
 
 // ---------- Ajustes, comissão e histórico ----------
@@ -219,6 +222,18 @@ async function salvarAjustes(req, env) {
   if ("alertaAlta" in d) cfg.alertaAlta = !!d.alertaAlta;
   if ("alertaParado" in d) cfg.alertaParado = Math.max(0, Math.min(48, parseInt(d.alertaParado, 10) || 0));
   if ("contador" in d) cfg.contador = !!d.contador;
+  // aparência do painel: tema do globo, cor da marca, nome e logo
+  if ("tema" in d && ["real", "noite", "dia", "neon"].includes(d.tema)) cfg.tema = d.tema;
+  if ("cor" in d) cfg.cor = /^#[0-9a-f]{6}$/i.test(String(d.cor)) ? String(d.cor).toLowerCase() : "";
+  if ("nomeLoja" in d) cfg.nomeLoja = String(d.nomeLoja || "").replace(/[<>]/g, "").trim().slice(0, 40);
+  if ("logo" in d) {
+    const logo = String(d.logo || "");
+    if (!logo) { await env.DB.prepare("DELETE FROM ajustes WHERE chave = 'logo'").run(); cfg.logoV = 0; }
+    else if (/^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(logo) && logo.length < 400_000) {
+      await env.DB.prepare("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES ('logo', ?)").bind(logo).run();
+      cfg.logoV = Date.now();
+    } else return json({ erro: "Use uma imagem PNG, JPG ou WebP de até 250 KB." }, 400);
+  }
   if ("contadorMinimo" in d) cfg.contadorMinimo = Math.max(1, Math.min(1000, parseInt(d.contadorMinimo, 10) || 5));
   const { comissao, ...resto } = cfg;
   await env.DB.prepare("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES ('config', ?)").bind(JSON.stringify(resto)).run();
@@ -286,7 +301,7 @@ async function historico(req, env) {
   // links de afiliado
   const { results: lks } = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM links GROUP BY status").all();
   const { results: quebrados } = await env.DB.prepare("SELECT produto, link, verificado FROM links WHERE status = 'quebrado' ORDER BY produto LIMIT 30").all();
-  const { results: sites } = await env.DB.prepare("SELECT site, COUNT(*) AS n FROM eventos WHERE site IS NOT NULL AND site != '' AND site != 'teste' GROUP BY site ORDER BY n DESC LIMIT 10").all();
+  const { results: sites } = await env.DB.prepare("SELECT site, COUNT(*) AS n FROM eventos WHERE tipo = 'clique' AND site IS NOT NULL AND site != '' AND site != 'teste' GROUP BY site ORDER BY n DESC LIMIT 10").all();
 
   return json({
     dias, site, config: cfg, hoje: hojeN, papel: req.papel || "dono",
@@ -574,6 +589,8 @@ async function completarEnv(env, req) {
   return { ...env, ...extra };
 }
 
+const AJUDA = { json, lerConfig, comissaoDe, brl, NOMES_ORIGEM };
+
 export default {
   async fetch(req, env, ctx) {
     if (!env.SENHA_PAINEL) {
@@ -583,6 +600,7 @@ export default {
     const p = new URL(req.url).pathname;
 
     if (p === "/api/clique") return registrarClique(req, env, ctx);
+    if (p.startsWith("/api/venda/")) return receberVenda(req, env, ctx, AJUDA); // nível 2: avisos das plataformas
     if (p === "/api/visita") return registrarVisita(req, env);
     if (p === "/api/contador") return contador(req, env);
     if (p === "/entrar" && req.method === "POST") return entrar(req, env);
@@ -593,7 +611,7 @@ export default {
     if (p === "/") return Response.redirect(new URL("/painel/", req.url).toString(), 302);
 
     if (p.startsWith("/painel") || p.startsWith("/api/eventos") || p.startsWith("/api/push") || p === "/api/historico" || p === "/api/ajustes" || p === "/api/exportar"
-      || p === "/api/vendas" || p === "/api/equipe" || p.startsWith("/api/links")) {
+      || p === "/api/vendas" || p === "/api/equipe" || p.startsWith("/api/links") || p === "/api/integracoes" || p.startsWith("/api/ml/") || p === "/api/logo") {
       const papel = await autenticado(req, env);
       if (!papel) {
         return p.startsWith("/api/") ? json({ erro: "login" }, 401) : Response.redirect(new URL("/entrar", req.url).toString(), 302);
@@ -602,6 +620,16 @@ export default {
       // a equipe só vê: não muda ajustes, não importa vendas, não mexe em senhas
       const soDono = ["/api/ajustes", "/api/vendas", "/api/equipe", "/api/links/vigiar"];
       if (papel !== "dono" && req.method === "POST" && soDono.includes(p)) return json({ erro: "Acesso só para ver. Peça para o dono mudar." }, 403);
+      // as chaves das integrações de venda são só do dono (nem a equipe vê)
+      if (papel !== "dono" && (p === "/api/integracoes" || p.startsWith("/api/ml/"))) return json({ erro: "Só o dono vê as integrações de venda." }, 403);
+      if (p === "/api/integracoes") return integracoes(req, env, AJUDA);
+      if (p === "/api/logo") {
+        const v = (await env.DB.prepare("SELECT valor FROM ajustes WHERE chave = 'logo'").first())?.valor;
+        if (!v) return Response.redirect(new URL("/logo.png", req.url).toString(), 302);
+        const [cab, dados] = v.split(",");
+        return new Response(Uint8Array.from(atob(dados), (c) => c.charCodeAt(0)), { headers: { "content-type": cab.slice(5, -7), "cache-control": "private, max-age=86400" } });
+      }
+      if (p === "/api/ml/conectar" || p === "/api/ml/retorno") return conectarML(req, env);
       if (p === "/api/eventos") return listarEventos(req, env);
       if (p === "/api/vendas" && req.method === "POST") return importarVendas(req, env);
       if (p === "/api/equipe" && req.method === "POST") return definirSenhaEquipe(req, env);

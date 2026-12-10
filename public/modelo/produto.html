@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  Globo ao Vivo · MODELO DE PÁGINA DE PRODUTO (bônus do curso Comissão ao Vivo)
+
+  Como usar (sem programar):
+  1. Salve este arquivo no computador (no painel: abra /modelo/produto.html e use "Salvar como").
+  2. Abra com o Bloco de Notas e troque SÓ o que está dentro de PRODUTO, logo abaixo (entre aspas).
+  3. Em PAINEL, coloque o endereço do seu painel (o que termina em .workers.dev, ou o seu domínio).
+  4. Publique onde quiser: Cloudflare Pages, GitHub Pages, Hostinger, ou cole no seu site.
+  Cada clique em "Comprar" aparece no seu globo, com a cidade aproximada e de onde a pessoa veio.
+-->
+<script>
+const PAINEL = "https://SEU-PAINEL.workers.dev";
+const PRODUTO = {
+  loja: "Minha Loja",
+  nome: "Sérum Vitamina C 30 ml",
+  subtitulo: "Iluminador e antioxidante para uso diário",
+  preco: "89.90",                 // só números, com ponto: 89.90
+  precoAntigo: "",                // deixe vazio se não tiver
+  categoria: "Rosto",             // opcional: usada na comissão por categoria
+  link: "https://exemplo.com/seu-link-de-afiliado",
+  textoBotao: "Comprar no Mercado Livre",
+  fotos: [],                      // endereços das fotos: ["https://.../foto1.jpg", "https://.../foto2.jpg"]
+  beneficios: ["Ajuda a uniformizar o tom da pele", "Textura leve, absorve rápido", "Pode ser usado de manhã com protetor solar"],
+  comoUsar: "Aplique 3 a 4 gotas no rosto limpo e seco, de manhã. Finalize com protetor solar.",
+  perguntas: [
+    ["Onde a compra é feita?", "No site da loja oficial, pelo botão Comprar. O pagamento e a entrega são de lá."],
+    ["O preço pode mudar?", "Sim. O preço final é o que aparece na loja na hora da compra."],
+  ],
+  aviso: "Esta página contém link de afiliado: se você comprar por ele, posso receber uma comissão, sem custo extra para você.",
+  cor: "#2bff88",                 // cor do botão
+};
+</script>
+<title>Produto</title>
+<style>
+:root{--cor:#2bff88}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:#f5f6f8;color:#17202b}
+.topo{padding:16px 20px;font-weight:800;letter-spacing:.02em;background:#fff;border-bottom:1px solid #e6e9ee}
+main{max-width:1040px;margin:0 auto;padding:24px 20px 120px;display:grid;gap:28px;grid-template-columns:1fr}
+@media(min-width:860px){main{grid-template-columns:1.05fr 1fr;align-items:start}.compra{position:sticky;top:20px}}
+.galeria{display:grid;gap:10px}
+.foto{aspect-ratio:1;border-radius:20px;background:#fff;border:1px solid #e6e9ee;display:grid;place-items:center;overflow:hidden}
+.foto img{width:100%;height:100%;object-fit:contain}
+.miniaturas{display:flex;gap:8px;overflow-x:auto}
+.miniaturas button{flex:0 0 72px;height:72px;border-radius:12px;border:2px solid transparent;background:#fff;padding:0;overflow:hidden;cursor:pointer}
+.miniaturas button.on{border-color:var(--cor)}
+.miniaturas img{width:100%;height:100%;object-fit:cover}
+.compra{background:#fff;border:1px solid #e6e9ee;border-radius:20px;padding:24px;display:grid;gap:14px}
+h1{margin:0;font-size:clamp(24px,3vw,32px);line-height:1.2}
+.sub{color:#5b6675;margin:0}
+.preco{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.preco b{font-size:36px;font-weight:900}
+.preco s{color:#8a94a3}
+.botao{display:block;text-align:center;padding:18px;border-radius:14px;background:var(--cor);color:#07101c;font-weight:900;font-size:18px;text-decoration:none}
+.botao:focus-visible{outline:3px solid #17202b;outline-offset:3px}
+.nota{font-size:13px;color:#6b7684;margin:0}
+section{background:#fff;border:1px solid #e6e9ee;border-radius:20px;padding:22px}
+section h2{margin:0 0 10px;font-size:20px}
+ul.ok{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+ul.ok li{padding-left:30px;position:relative}
+ul.ok li::before{content:"✓";position:absolute;left:0;top:0;width:22px;height:22px;border-radius:50%;background:var(--cor);color:#07101c;font-weight:900;font-size:13px;display:grid;place-items:center}
+details{border-top:1px solid #e6e9ee;padding:12px 0}details:first-of-type{border-top:0}
+summary{font-weight:800;cursor:pointer}
+.barra{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #e6e9ee;display:flex;gap:12px;align-items:center}
+.barra b{font-size:20px;white-space:nowrap}.barra .botao{flex:1;padding:14px}
+@media(min-width:860px){.barra{display:none}main{padding-bottom:40px}}
+footer{max-width:1040px;margin:0 auto;padding:0 20px 120px;font-size:13px;color:#6b7684}
+</style>
+</head>
+<body>
+<div class="topo" id="loja"></div>
+<main>
+  <div class="galeria">
+    <div class="foto" id="foto"></div>
+    <div class="miniaturas" id="miniaturas"></div>
+  </div>
+  <div class="compra">
+    <h1 id="nome"></h1>
+    <p class="sub" id="subtitulo"></p>
+    <div class="preco"><b id="preco"></b><s id="antigo"></s></div>
+    <a class="botao comprar" id="comprar" rel="sponsored nofollow noopener" target="_blank"></a>
+    <p class="nota">A compra, o pagamento e a entrega são feitos na loja oficial.</p>
+  </div>
+  <section><h2>Por que escolher</h2><ul class="ok" id="beneficios"></ul></section>
+  <section><h2>Como usar</h2><p id="como" style="margin:0"></p></section>
+  <section><h2>Perguntas</h2><div id="perguntas"></div></section>
+</main>
+<footer id="aviso"></footer>
+<div class="barra"><b id="preco2"></b><a class="botao comprar" id="comprar2" rel="sponsored nofollow noopener" target="_blank"></a></div>
+
+<script>
+// monta a página a partir de PRODUTO (não precisa mexer aqui)
+const $ = (id) => document.getElementById(id);
+const P = PRODUTO;
+const reais = (v) => Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+document.title = `${P.nome} · ${P.loja}`;
+document.documentElement.style.setProperty("--cor", P.cor || "#2bff88");
+$("loja").textContent = P.loja;
+$("nome").textContent = P.nome;
+$("subtitulo").textContent = P.subtitulo;
+$("preco").textContent = $("preco2").textContent = reais(P.preco);
+$("antigo").textContent = P.precoAntigo ? reais(P.precoAntigo) : "";
+for (const id of ["comprar", "comprar2"]) {
+  const a = $(id);
+  a.textContent = P.textoBotao; a.href = P.link;
+  // estas marcações fazem o clique aparecer no seu globo
+  a.setAttribute("data-globo", ""); a.dataset.produto = P.nome; a.dataset.valor = P.preco;
+  if (P.categoria) a.dataset.categoria = P.categoria;
+}
+const semFoto = '<svg width="45%" viewBox="0 0 24 24" fill="none" stroke="#b9c2ce" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg>';
+function mostrar(i) {
+  const f = P.fotos[i];
+  $("foto").innerHTML = "";
+  if (!f) { $("foto").innerHTML = semFoto; return; }
+  const img = new Image(); img.src = f; img.alt = P.nome; $("foto").append(img);
+  [...$("miniaturas").children].forEach((b, k) => b.classList.toggle("on", k === i));
+}
+P.fotos.forEach((f, i) => {
+  const b = document.createElement("button"); b.type = "button"; b.setAttribute("aria-label", `Foto ${i + 1}`);
+  const img = new Image(); img.src = f; img.alt = ""; b.append(img);
+  b.addEventListener("click", () => mostrar(i)); $("miniaturas").append(b);
+});
+mostrar(0);
+for (const t of P.beneficios) { const li = document.createElement("li"); li.textContent = t; $("beneficios").append(li); }
+$("como").textContent = P.comoUsar;
+for (const [q, r] of P.perguntas) {
+  const d = document.createElement("details"), s = document.createElement("summary"), p = document.createElement("p");
+  s.textContent = q; p.textContent = r; p.style.margin = "8px 0 0"; d.append(s, p); $("perguntas").append(d);
+}
+$("aviso").textContent = P.aviso;
+// liga o botão ao seu painel (o script vem do seu próprio painel)
+const s = document.createElement("script");
+s.src = (location.protocol.startsWith("http") && PAINEL.includes("SEU-PAINEL") ? location.origin : PAINEL.replace(/\/$/, "")) + "/botao.js";
+document.body.append(s);
+</script>
+</body>
+</html>

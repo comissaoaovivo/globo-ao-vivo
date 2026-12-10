@@ -32,7 +32,10 @@ const NOMES_ORIGEM = { instagram: "Instagram", tiktok: "TikTok", whatsapp: "What
   pinterest: "Pinterest", kwai: "Kwai", direto: "Acesso direto", site: "Próprio site", outro: "Outro site", desconhecida: "Sem informação" };
 const nomeOrigem = (o) => NOMES_ORIGEM[o || "desconhecida"] || o;
 const comissaoDe = (e) => { const pct = (e.categoria && pctCategorias[e.categoria]) || pctComissao; return pct && e.valor != null ? Math.round(e.valor * pct) / 100 : null; };
-const textoComissao = (e) => { const c = comissaoDe(e); return c == null ? "" : "comissão possível " + dinheiro(c); };
+const textoComissao = (e) => {
+  if (e.tipo === "venda") { const c = e.comissao ?? comissaoDe(e) ?? e.valor; return c == null ? "" : "+ " + dinheiro(c) + (e.plataforma ? " · " + e.plataforma : ""); }
+  const c = comissaoDe(e); return c == null ? "" : "comissão possível " + dinheiro(c);
+};
 const hora = (ts) => new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const nomeEstado = (e) => (e.pais === "BR" && UF[e.uf]) || e.estado || "";
 
@@ -64,6 +67,11 @@ function solAgora() {
 }
 solAgora(); setInterval(solAgora, 30000);
 const nuvemDesloc = { value: 0 };
+// tema do globo: 0 real (sol de agora), 1 noite, 2 dia, 3 neon. corMarca: a cor escolhida em Aparência
+const temaU = { value: 0 }, corMarcaU = { value: new THREE.Color(0x2bff88) };
+const TEMAS = { real: 0, noite: 1, dia: 2, neon: 3 };
+let aparenciaAtual = "", logoNovo = null;
+const LUZ_TEMA = "(tema > 1.5 && tema < 2.5) ? normalize(cameraPosition + vec3(0.0, 0.8, 0.0)) : normalize(sunDir)";
 
 const VERT = `
   #include <common>
@@ -75,11 +83,11 @@ const VERT = `
   }`;
 const terra = new THREE.Mesh(new THREE.SphereGeometry(1, 192, 192), new THREE.ShaderMaterial({
   uniforms: { dayMap: { value: dayTex }, nightMap: { value: nightTex }, waterMap: { value: waterTex }, topoMap: { value: topoTex },
-    cloudMap: { value: cloudTex }, sunDir: { value: sunDir }, nuvem: nuvemDesloc },
+    cloudMap: { value: cloudTex }, sunDir: { value: sunDir }, nuvem: nuvemDesloc, tema: temaU, corMarca: corMarcaU },
   vertexShader: VERT,
   fragmentShader: `
     #include <logdepthbuf_pars_fragment>
-    uniform sampler2D dayMap, nightMap, waterMap, topoMap, cloudMap; uniform vec3 sunDir; uniform float nuvem;
+    uniform sampler2D dayMap, nightMap, waterMap, topoMap, cloudMap; uniform vec3 sunDir; uniform float nuvem; uniform float tema; uniform vec3 corMarca;
     varying vec2 vUv; varying vec3 vN; varying vec3 vP;
     // relevo: inclina a luz pelas montanhas (mapa de altitude)
     vec3 relevo(vec3 N, float h){
@@ -89,11 +97,12 @@ const terra = new THREE.Mesh(new THREE.SphereGeometry(1, 192, 192), new THREE.Sh
     }
     void main(){
       #include <logdepthbuf_fragment>
-      vec3 N0 = normalize(vN), V = normalize(cameraPosition - vP), L = normalize(sunDir);
+      vec3 N0 = normalize(vN), V = normalize(cameraPosition - vP), L = ${LUZ_TEMA};
       float agua = texture2D(waterMap, vUv).r;
       vec3 N = relevo(N0, texture2D(topoMap, vUv).r * 0.01 * (1.0 - agua));
       float ndl0 = dot(N0, L), ndl = dot(N, L);
       float dia = smoothstep(-0.08, 0.16, ndl0);
+      if (tema > 0.5 && tema < 1.5) dia = 0.0;
       float sombra = texture2D(cloudMap, vec2(vUv.x + nuvem - 0.0015, vUv.y)).r;
       vec3 base = texture2D(dayMap, vUv).rgb;
       vec3 cor = base * (0.05 + 1.1 * max(ndl, 0.0)) * (1.0 - 0.28 * sombra);
@@ -109,6 +118,12 @@ const terra = new THREE.Mesh(new THREE.SphereGeometry(1, 192, 192), new THREE.Sh
       // ar azul na borda, mais forte do lado do sol
       float borda = pow(1.0 - max(dot(N0, V), 0.0), 2.6);
       c = mix(c, vec3(0.32, 0.58, 1.0) * (0.08 + 0.9 * smoothstep(-0.25, 0.5, ndl0)), borda * 0.6);
+      if (tema > 2.5) { // neon: fundo escuro, cidades e litoral na cor da marca
+        float costa = clamp(length(vec2(dFdx(agua), dFdy(agua))) * 6.0, 0.0, 1.0);
+        vec3 luzes = pow(texture2D(nightMap, vUv).rgb, vec3(1.2));
+        c = mix(vec3(0.006, 0.014, 0.035), vec3(0.025, 0.055, 0.08), 1.0 - agua)
+          + corMarca * (luzes.r + luzes.g) * 1.5 + corMarca * costa * 0.8 + vec3(0.1, 0.8, 1.0) * borda * 0.45;
+      }
       gl_FragColor = vec4(c, 1.0);
     }`,
 }));
@@ -116,15 +131,15 @@ scene.add(terra);
 
 // nuvens numa camada própria, um pouco acima do chão (andam devagar)
 const nuvens = new THREE.Mesh(new THREE.SphereGeometry(1.006, 160, 160), new THREE.ShaderMaterial({
-  uniforms: { cloudMap: { value: cloudTex }, sunDir: { value: sunDir }, nuvem: nuvemDesloc },
+  uniforms: { cloudMap: { value: cloudTex }, sunDir: { value: sunDir }, nuvem: nuvemDesloc, tema: temaU },
   vertexShader: VERT,
   fragmentShader: `
     #include <logdepthbuf_pars_fragment>
-    uniform sampler2D cloudMap; uniform vec3 sunDir; uniform float nuvem;
+    uniform sampler2D cloudMap; uniform vec3 sunDir; uniform float nuvem; uniform float tema;
     varying vec2 vUv; varying vec3 vN; varying vec3 vP;
     void main(){
       #include <logdepthbuf_fragment>
-      vec3 N = normalize(vN), L = normalize(sunDir), V = normalize(cameraPosition - vP);
+      vec3 N = normalize(vN), L = ${LUZ_TEMA}, V = normalize(cameraPosition - vP);
       float q = texture2D(cloudMap, vec2(vUv.x + nuvem, vUv.y)).r;
       float ndl = dot(N, L), luz = smoothstep(-0.12, 0.2, ndl);
       float crep = smoothstep(-0.14, 0.0, ndl) * (1.0 - smoothstep(0.0, 0.25, ndl));
@@ -138,7 +153,7 @@ nuvens.renderOrder = 1;
 scene.add(nuvens);
 
 const atmoMat = new THREE.ShaderMaterial({
-  uniforms: { sunDir: { value: sunDir } },
+  uniforms: { sunDir: { value: sunDir }, tema: temaU, corMarca: corMarcaU },
   vertexShader: `
     #include <common>
     #include <logdepthbuf_pars_vertex>
@@ -148,12 +163,13 @@ const atmoMat = new THREE.ShaderMaterial({
     }`,
   fragmentShader: `
     #include <logdepthbuf_pars_fragment>
-    uniform vec3 sunDir; varying vec3 vN; varying vec3 vP; varying vec3 vNW;
+    uniform vec3 sunDir; uniform float tema; uniform vec3 corMarca; varying vec3 vN; varying vec3 vP; varying vec3 vNW;
     void main(){
       #include <logdepthbuf_fragment>
       float f = dot(normalize(-vP), vN); float i = pow(clamp(-f * 3.2, 0.0, 1.0), 3.0);
-      float s = 0.25 + 0.75 * smoothstep(-0.5, 0.5, dot(-vNW, sunDir));
-      gl_FragColor = vec4(vec3(0.30, 0.58, 1.0) * i * 0.9 * s, i * s); }`,
+      float s = tema > 1.5 ? 1.0 : tema > 0.5 ? 0.3 : 0.25 + 0.75 * smoothstep(-0.5, 0.5, dot(-vNW, sunDir));
+      vec3 ar = tema > 2.5 ? corMarca : vec3(0.30, 0.58, 1.0);
+      gl_FragColor = vec4(ar * i * 0.9 * s, i * s); }`,
   side: THREE.BackSide, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
 });
 scene.add(new THREE.Mesh(new THREE.SphereGeometry(1.045, 96, 96), atmoMat));
@@ -299,9 +315,18 @@ function wav(notas, dur) {
   for (let i = 0; i < n; i++) d.setInt16(44 + i * 2, Math.round((dados[i] / pico) * 0.92 * 32767), true);
   return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
 }
+// pacote com 5 sons: cada aparelho escolhe um para o clique e outro para a venda (fica salvo nele)
+const PACOTE = {
+  brilho: ["Brilho", [[1318.5, 0, 1], [1975.5, 0.12, 0.9]], 1.1],
+  conquista: ["Conquista", [[1046.5, 0, 0.8], [1318.5, 0.1, 0.85], [1568, 0.2, 0.9], [2093, 0.32, 1]], 1.5],
+  sino: ["Sino", [[880, 0, 1], [1318.5, 0.02, 0.45], [1760, 0.04, 0.3]], 2.2],
+  moedas: ["Moedas", [[2637, 0, 1], [3136, 0.07, 0.8], [2637, 0.14, 0.7], [3520, 0.21, 0.95]], 1.0],
+  caixa: ["Caixa registradora", [[1568, 0, 0.55], [2093, 0.05, 0.65], [4186, 0.19, 1], [3136, 0.27, 0.8], [4186, 0.35, 0.6]], 1.4],
+};
+const audioDe = (k) => { const [, notas, dur] = PACOTE[k] || PACOTE.brilho; return new Audio(wav(notas, dur)); };
 const SONS = {
-  clique: new Audio(wav([[1318.5, 0, 1], [1975.5, 0.12, 0.9]], 1.1)),
-  venda: new Audio(wav([[1046.5, 0, 0.8], [1318.5, 0.1, 0.85], [1568, 0.2, 0.9], [2093, 0.32, 1]], 1.5)),
+  clique: audioDe(localStorage.getItem("som-clique") || "brilho"),
+  venda: audioDe(localStorage.getItem("som-venda") || "conquista"),
 };
 let somLigado = localStorage.getItem("globo-som") === "1", liberado = false;
 function botaoSom(texto, ligado) {
@@ -472,6 +497,7 @@ async function buscar() {
     const dados = await r.json();
     $("n-cliques").innerHTML = `${dados.hoje.cliques}`;
     if (dados.loja) $("nome").textContent = dados.loja;
+    if (dados.aparencia) aplicarAparencia(dados.aparencia);
     if (dados.vapid) chaveVapid = dados.vapid;
     if (typeof dados.comissao === "number") pctComissao = dados.comissao;
     if (dados.categorias) pctCategorias = dados.categorias;
@@ -715,6 +741,8 @@ async function carregarHistorico() {
   $("h-planilha").href = `/api/exportar?dias=${diasHist}`;
 
   document.body.classList.toggle("equipe", d.papel === "equipe");
+  if (d.papel !== "equipe") carregarVendasAuto().catch(() => {});
+  $("ap-nome").value = cfg.nomeLoja || "";
   $("h-papel").hidden = d.papel !== "equipe";
 
   // vários sites: filtro
@@ -1143,3 +1171,128 @@ async function numeroNoIcone() {
   n ? navigator.setAppBadge(n).catch(() => {}) : navigator.clearAppBadge?.().catch(() => {});
 }
 numeroNoIcone(); setInterval(numeroNoIcone, 5 * 60000);
+
+// ---------- Vendas confirmadas automáticas (nível 2) ----------
+const VA_PASSOS = {
+  hotmart: "Na Hotmart: menu Ferramentas > Webhook > Cadastrar. Cole o endereço, versão 2.0.0, e marque Compra aprovada, Compra reembolsada e Chargeback. Opcional: cole abaixo o Hottok da sua conta para o painel conferir cada aviso.",
+  kiwify: "Na Kiwify: Apps > Webhooks > Criar Webhook. Cole o endereço, escolha o produto (ou todos) e marque Compra aprovada, Reembolso e Chargeback. Depois use \"Testar Webhook\" lá mesmo.",
+  eduzz: "No Console Eduzz: Configurações > Webhook > + Nova configuração. Cole o endereço em \"URL para envio dos dados\" e marque Fatura paga, Fatura reembolsada e Chargeback.",
+  shopify: "Na Shopify: Configurações > Notificações > Webhooks > Criar webhook. Evento \"Pagamento do pedido\", formato JSON, cole o endereço. Opcional: cole abaixo a chave que aparece em \"Seus webhooks serão assinados com…\".",
+  woocommerce: "No WordPress: WooCommerce > Configurações > Avançado > Webhooks > Adicionar. Status Ativo, tópico \"Pedido atualizado\", cole o endereço em URL de entrega. Opcional: invente um Segredo lá e cole o mesmo abaixo.",
+  nuvemshop: "A Nuvemshop só avisa vendas para um aplicativo: crie um no portal de Parceiros Nuvemshop, instale na sua loja, cole abaixo o Access token e o número da loja e cadastre o webhook order/paid com este endereço.",
+  mercadopago: "No Mercado Pago: Suas integrações > sua aplicação > Webhooks > Configurar notificações. Cole o endereço em Modo produção e marque Pagamentos. Cole abaixo o Access Token de produção (em Credenciais de produção).",
+  stripe: "No Stripe: Workbench > Webhooks > Criar destino. Eventos checkout.session.completed e checkout.session.async_payment_succeeded, payload Snapshot, cole o endereço. Opcional: cole abaixo o segredo de assinatura (whsec_…). Para ver o nome do produto, coloque metadata \"produto\" no link de pagamento.",
+  mercadolivre: "Para quem VENDE no Mercado Livre: em developers.mercadolivre.com.br crie um aplicativo (Meus aplicativos > Criar). Em \"URI de redirect\" cole o endereço de retorno abaixo; em \"Notificações\" cole este endereço e marque Orders. Cole o App ID e a Secret Key, toque em Salvar e depois em Conectar.",
+  outra: "Para Make, Zapier, n8n ou o seu sistema: envie um POST com JSON { \"pedido\": \"123\", \"produto\": \"Nome\", \"valor\": 97, \"comissao\": 30, \"cidade\": \"Recife\", \"uf\": \"PE\", \"status\": \"pago\" }. Para reembolso, o mesmo pedido com \"status\": \"estorno\".",
+};
+const VA_CAMPOS = {
+  hotmart: [["hottok", "Hottok (opcional)"]], shopify: [["shopify", "Chave de assinatura (opcional)"]], woocommerce: [["woocommerce", "Segredo (opcional)"]],
+  stripe: [["stripe", "Segredo de assinatura whsec_… (opcional)"]], mercadopago: [["mpToken", "Access Token de produção"]],
+  nuvemshop: [["nuvemToken", "Access token"], ["nuvemLoja", "Número da loja (store_id)", true]],
+  mercadolivre: [["mlApp", "App ID", true], ["mlSegredo", "Secret Key"]],
+};
+let va = null;
+async function carregarVendasAuto() {
+  const r = await fetch("/api/integracoes", { cache: "no-store" });
+  if (!r.ok) return;
+  va = await r.json();
+  const sel = $("va-plat");
+  if (!sel.options.length) {
+    for (const [k, n] of Object.entries(va.nomes)) sel.append(new Option(n, k));
+    sel.value = localStorage.getItem("va-plat") || "kiwify";
+  }
+  mostrarPlataforma();
+  const ul = $("va-avisos"); ul.textContent = "";
+  if (!va.avisos.length) ul.append(el("li", null, "Nenhum aviso ainda."));
+  for (const a of va.avisos) ul.append(el("li", /erro|recusado/.test(a.resultado) ? "erro" : /registrada/.test(a.resultado) ? "ok" : "", `${new Date(a.ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · ${a.nome}: ${a.resultado}`));
+  const q = new URLSearchParams(location.search).get("ml");
+  if (q) $("va-msg").textContent = q === "ok" ? "Mercado Livre conectado ✓" : "Não deu para conectar o Mercado Livre. Confira o App ID, a Secret Key e o endereço de retorno.";
+}
+function mostrarPlataforma() {
+  const p = $("va-plat").value;
+  localStorage.setItem("va-plat", p);
+  $("va-url").value = va.enderecos[p];
+  $("va-passos").textContent = VA_PASSOS[p];
+  const caixa = $("va-campos"); caixa.textContent = "";
+  for (const [k, rotulo, aberto] of VA_CAMPOS[p] || []) {
+    const lab = el("label", null, rotulo), inp = el("input"); inp.id = "va-c-" + k; inp.autocomplete = "off";
+    if (aberto) inp.value = va.salvos[k] || "";
+    else { inp.type = "password"; inp.placeholder = va.salvos[k] ? "•••••• salvo (deixe vazio para manter)" : "cole aqui"; }
+    lab.append(inp); caixa.append(lab);
+  }
+  $("va-ml").hidden = p !== "mercadolivre";
+  $("va-ml-volta").value = va.mlVolta;
+  $("va-ml-conectar").textContent = va.mlConectado ? "Conectado ✓ (conectar de novo)" : "Conectar Mercado Livre";
+  $("va-salvar").hidden = !VA_CAMPOS[p];
+}
+$("va-plat").addEventListener("change", () => { $("va-msg").textContent = ""; mostrarPlataforma(); });
+$("va-copiar").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("va-url").value); $("va-msg").textContent = "Endereço copiado ✓"; } catch { $("va-url").select(); } });
+$("va-salvar").addEventListener("click", async () => {
+  const corpo = {};
+  for (const [k, , aberto] of VA_CAMPOS[$("va-plat").value] || []) { const v = $("va-c-" + k).value.trim(); if (v || aberto) corpo[k] = v; }
+  const r = await fetch("/api/integracoes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo) });
+  $("va-msg").textContent = r.ok ? "Salvo ✓" : "Não deu para salvar.";
+  carregarVendasAuto().catch(() => {});
+});
+$("va-testar").addEventListener("click", async () => {
+  const r = await fetch("/api/integracoes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ testar: $("va-plat").value }) });
+  const d = await r.json().catch(() => ({}));
+  if (!d.evento) { $("va-msg").textContent = "Não deu para testar."; return; }
+  $("va-msg").textContent = `Teste (não grava nada): ${d.evento.produto} · ${d.evento.cidade}, ${d.evento.uf}. Feche o histórico para ver no globo.`;
+  fila.push(d.evento); proximo();
+});
+$("va-ml-conectar").addEventListener("click", () => { location.href = "/api/ml/conectar"; });
+$("va-trocar").addEventListener("click", async () => {
+  if (!confirm("Trocar a chave secreta? Você vai precisar colar o endereço novo em todas as plataformas.")) return;
+  await fetch("/api/integracoes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ novaChave: true }) });
+  carregarVendasAuto().catch(() => {});
+});
+
+// ---------- Aparência: tema do globo, cor da marca, nome e logo (iguais em todos os aparelhos) ----------
+function aplicarAparencia(a) {
+  const chave = JSON.stringify(a);
+  if (chave === aparenciaAtual) return;
+  aparenciaAtual = chave;
+  temaU.value = TEMAS[a.tema] ?? 0;
+  nuvens.visible = temaU.value === 0 || temaU.value === 2;
+  const cor = a.cor || "#2bff88";
+  document.documentElement.style.setProperty("--g", cor);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#07101c");
+  corMarcaU.value.set(cor); COR.venda.set(cor);
+  linhas.forEach((m, i) => m.color.set(i < linhas.length / 2 ? cor : new THREE.Color(cor).lerp(new THREE.Color(0xffffff), 0.7)));
+  document.querySelector(".marca img").src = a.logoV ? `/api/logo?v=${a.logoV}` : "/logo.png";
+  if ($("ap-tema")) {
+    $("ap-tema").value = a.tema || "real";
+    $("ap-cor").value = cor;
+  }
+}
+$("ap-form")?.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const corpo = { tema: $("ap-tema").value, cor: $("ap-cor").value === "#2bff88" ? "" : $("ap-cor").value, nomeLoja: $("ap-nome").value };
+  if (logoNovo !== null) corpo.logo = logoNovo;
+  const r = await fetch("/api/ajustes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo) });
+  const d = await r.json().catch(() => ({}));
+  $("ap-msg").textContent = r.ok ? "Salvo ✓" : d.erro || "Não deu para salvar.";
+  if (r.ok) { logoNovo = null; aparenciaAtual = ""; aplicarAparencia({ tema: d.tema, cor: d.cor, logoV: d.logoV }); if (d.nomeLoja) $("nome").textContent = d.nomeLoja; }
+});
+$("ap-logo")?.addEventListener("change", async () => {
+  const f = $("ap-logo").files[0]; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+  const lado = 256, esc = Math.min(1, lado / Math.max(img.width, img.height));
+  const c = document.createElement("canvas"); c.width = Math.round(img.width * esc); c.height = Math.round(img.height * esc);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  logoNovo = c.toDataURL("image/png");
+  document.querySelector(".marca img").src = logoNovo;
+  $("ap-msg").textContent = "Logo pronto. Toque em Salvar aparência.";
+});
+$("ap-tirar-logo")?.addEventListener("click", () => { logoNovo = ""; document.querySelector(".marca img").src = "/logo.png"; $("ap-msg").textContent = "Toque em Salvar aparência para tirar o logo."; });
+$("ap-cor-padrao")?.addEventListener("click", () => { $("ap-cor").value = "#2bff88"; });
+
+// sons (escolha deste aparelho)
+for (const tipo of ["clique", "venda"]) {
+  const sel = $("som-" + tipo); if (!sel) continue;
+  for (const [k, [nome]] of Object.entries(PACOTE)) sel.append(new Option(nome, k));
+  sel.value = localStorage.getItem("som-" + tipo) || (tipo === "clique" ? "brilho" : "conquista");
+  sel.addEventListener("change", () => { localStorage.setItem("som-" + tipo, sel.value); SONS[tipo] = audioDe(sel.value); SONS[tipo].play().catch(() => {}); });
+  $("ouvir-" + tipo).addEventListener("click", () => { SONS[tipo].currentTime = 0; SONS[tipo].play().catch(() => {}); });
+}

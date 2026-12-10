@@ -193,6 +193,9 @@ body.gravando #faixa{visibility:visible}
 #g-saida:empty{display:none}
 .h-importar label.bt{display:grid;place-items:center;cursor:pointer}
 .bt.pequeno{min-height:36px;font-size:13px;opacity:.75}
+#va-url,#va-ml-volta,#va-campos input{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#07101c;color:#fff;font:700 14px Inter,sans-serif;padding:0 10px;width:100%}
+#va-avisos{margin:0;padding-left:18px;display:grid;gap:4px}#va-avisos .ok{color:var(--g)}#va-avisos .erro{color:#ff8a96}
+#som-clique,#som-venda,#ap-tema{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#07101c;color:#fff;font:700 15px Inter,sans-serif;padding:0 10px;width:100%}
 #h-contador-n{width:70px!important;font-size:16px!important;min-height:40px!important}
 body.equipe .so-dono,body.equipe #h-form{display:none!important}
 .h-nota{color:var(--soft);font-size:12px;margin-top:18px;line-height:1.5}
@@ -386,6 +389,27 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
       <button class="bt pequeno" type="button" id="v-limpar">Apagar vendas importadas</button>
     </div>
 
+    <h2 class="h-sec so-dono" id="vendas-auto">Vendas confirmadas automáticas</h2>
+    <div class="h-gerador so-dono" id="va">
+      <p class="h-dica">Ligue a plataforma onde você vende: cada venda paga acende em <b style="color:var(--g)">verde</b> no globo, com som, entra em "Comissão real" e avisa no celular. Reembolso e chargeback tiram a venda sozinhos.</p>
+      <label>Onde você vende<select id="va-plat"></select></label>
+      <label>Endereço para colar na plataforma (é secreto: não mostre para ninguém)
+        <div class="h-gera-linha"><input id="va-url" readonly><button class="bt" type="button" id="va-copiar" style="flex:0 0 auto">Copiar</button></div>
+      </label>
+      <p class="h-dica" id="va-passos"></p>
+      <div id="va-campos" class="h-gera-linha"></div>
+      <div class="h-gera-linha" id="va-ml" hidden>
+        <label>Endereço de retorno (cole em "URI de redirect" do seu aplicativo)<input id="va-ml-volta" readonly></label>
+        <button class="bt" type="button" id="va-ml-conectar">Conectar Mercado Livre</button>
+      </div>
+      <div class="h-gera-linha"><button class="bt destaque" type="button" id="va-salvar">Salvar</button><button class="bt" type="button" id="va-testar">Testar uma venda</button></div>
+      <p id="va-msg" role="status"></p>
+      <h3 class="h-sub">Últimos avisos recebidos</h3>
+      <ul class="h-dica" id="va-avisos"></ul>
+      <p class="h-dica">Afiliado do Mercado Livre, Shopee ou Amazon: essas plataformas não avisam a venda na hora. Use "Importar relatório" acima.</p>
+      <button class="bt pequeno" type="button" id="va-trocar">Trocar a chave secreta (os endereços antigos param de funcionar)</button>
+    </div>
+
     <h2 class="h-sec">Links de afiliado</h2>
     <p class="h-dica" id="l-resumo"></p>
     <ol class="h-rank" id="l-quebrados"></ol>
@@ -427,6 +451,30 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
       <button class="bt destaque h-salvar" type="submit">Salvar ajustes</button>
       <p id="h-pct-msg" role="status"></p>
     </form>
+
+    <form class="h-pct so-dono" id="ap-form">
+      <label for="ap-tema">Aparência do globo</label>
+      <div class="h-pct-linha"><select id="ap-tema">
+        <option value="real">Real (dia e noite de agora)</option><option value="noite">Noite (luzes das cidades)</option>
+        <option value="dia">Dia (sempre claro)</option><option value="neon">Neon (na cor da sua marca)</option></select></div>
+      <label for="ap-cor">Cor da sua marca (vendas, destaques e contorno do Brasil)</label>
+      <div class="h-pct-linha"><input type="color" id="ap-cor" value="#2bff88" style="width:64px;height:44px;padding:2px"><button class="bt pequeno" type="button" id="ap-cor-padrao">Voltar ao verde</button></div>
+      <label for="ap-nome">Nome no topo do painel</label>
+      <div class="h-pct-linha"><input id="ap-nome" maxlength="40" autocomplete="off" placeholder="ex.: VITRINE DA PELE" style="width:100%;text-align:left;font-size:16px;padding:0 12px"></div>
+      <label>Seu logo (PNG ou JPG, de preferência quadrado)</label>
+      <div class="h-gera-linha"><label class="bt" for="ap-logo" style="display:grid;place-items:center;cursor:pointer">🖼️ Escolher logo</label><input type="file" id="ap-logo" accept="image/png,image/jpeg,image/webp" hidden><button class="bt" type="button" id="ap-tirar-logo">Tirar logo</button></div>
+      <button class="bt destaque h-salvar" type="submit">Salvar aparência</button>
+      <p id="ap-msg" role="status"></p>
+    </form>
+
+    <div class="h-pct">
+      <label>Sons deste aparelho</label>
+      <p>Cada celular, computador ou TV escolhe os seus.</p>
+      <div class="h-gera-linha"><label style="display:grid;gap:6px">Clique em Comprar<select id="som-clique"></select></label><button class="bt" type="button" id="ouvir-clique" style="flex:0 0 auto;align-self:end">▶ Ouvir</button></div>
+      <div class="h-gera-linha"><label style="display:grid;gap:6px">Venda confirmada<select id="som-venda"></select></label><button class="bt" type="button" id="ouvir-venda" style="flex:0 0 auto;align-self:end">▶ Ouvir</button></div>
+    </div>
+
+    <p class="h-dica">Bônus: <a href="/modelo/produto.html" target="_blank" rel="noopener" style="color:var(--g)">modelo de página de produto</a> com o botão Comprar já ligado ao globo. Abra, salve no computador e troque o produto no começo do arquivo.</p>
 
     <form class="h-pct so-dono" id="h-equipe">
       <label for="h-equipe-senha">Senha da equipe (só para ver)</label>

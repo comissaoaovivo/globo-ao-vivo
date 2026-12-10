@@ -17,6 +17,16 @@ Painel com um globo 3D que mostra, ao vivo, cada clique em **Comprar** no seu si
 
 5. No celular, abra o painel, toque em **🔔** e siga o passo a passo para receber os avisos.
 
+## Venda confirmada (nível 2)
+
+No painel, abra **Histórico > Vendas confirmadas automáticas**, escolha a plataforma (Hotmart, Kiwify, Eduzz, Shopify, WooCommerce, Nuvemshop, Mercado Pago, Stripe, Mercado Livre ou outra) e cole o endereço mostrado lá no webhook da plataforma. Cada venda paga acende em verde no globo; reembolso e chargeback tiram a venda.
+
+## Bônus
+
+- Temas do globo (real, noite, dia e neon), cor e logo da sua marca: **Histórico > Ajustes**.
+- Pacote com 5 sons para clique e venda: **Histórico > Ajustes > Sons deste aparelho**.
+- Modelo de página de produto com o botão pronto: `/modelo/produto.html` no endereço do seu painel.
+
 O banco de dados, as chaves dos avisos e o resto são criados sozinhos. Nada sobre o cliente é guardado: só o produto, o valor, a cidade aproximada e de onde veio.
 
 Clique em Comprar **não é venda**: o painel mostra a comissão *possível*. A comissão real vem do relatório de afiliado, que você importa em **Histórico → Comissão real**.
