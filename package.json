@@ -1,0 +1,20 @@
+{
+  "name": "globo-ao-vivo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:migrations:apply": "wrangler d1 migrations apply DB --remote",
+    "deploy": "npm run db:migrations:apply && wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SENHA_PAINEL": {
+        "description": "A senha para entrar no seu painel. Use **pelo menos 12 caracteres** e guarde bem."
+      }
+    }
+  }
+}
