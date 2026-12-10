@@ -2,7 +2,7 @@
 
 Painel com um globo 3D que mostra, ao vivo, cada clique em **Comprar** no seu site, de onde a pessoa veio e a comissão possível. Avisa no celular.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=ENDERECO-DESTE-REPOSITORIO)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/comissaoaovivo/globo-ao-vivo)
 
 ## Instalar (sem terminal, uns 5 minutos)
 
