@@ -52,21 +52,27 @@ function cabecalhosCors(origem) {
 }
 
 // ---------- Login ----------
+// "Sair de todos os aparelhos" troca a versão: todo login feito antes deixa de valer.
+async function versaoLogin(env) {
+  return (await env.DB.prepare("SELECT valor FROM ajustes WHERE chave = 'login_v'").first().catch(() => null))?.valor || "";
+}
+const textoToken = (exp, papel, v) => `painel.${exp}.${papel}` + (v ? "." + v : "");
 async function criarToken(env, papel = "dono") {
   const exp = Date.now() + DIAS_LOGIN * 86400_000;
-  return `${exp}.${papel}.${await hmac(env.SEGREDO, `painel.${exp}.${papel}`)}`;
+  return `${exp}.${papel}.${await hmac(env.SEGREDO, textoToken(exp, papel, await versaoLogin(env)))}`;
 }
 async function autenticado(req, env) {
   const m = (req.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
   if (!m) return false;
   const partes = m[1].split(".");
+  const v = await versaoLogin(env);
   if (partes.length === 2) { // login antigo (antes da senha da equipe): dono
     const [exp, assinatura] = partes;
-    return Number(exp) > Date.now() && (await hmac(env.SEGREDO, "painel." + exp)) === assinatura ? "dono" : false;
+    return !v && Number(exp) > Date.now() && (await hmac(env.SEGREDO, "painel." + exp)) === assinatura ? "dono" : false;
   }
   const [exp, papel, assinatura] = partes;
   if (!exp || !assinatura || !["dono", "equipe"].includes(papel) || Number(exp) < Date.now()) return false;
-  return (await hmac(env.SEGREDO, `painel.${exp}.${papel}`)) === assinatura ? papel : false;
+  return (await hmac(env.SEGREDO, textoToken(exp, papel, v))) === assinatura ? papel : false;
 }
 const iguais = (a, b) => { let dif = a.length ^ b.length; for (let i = 0; i < Math.min(a.length, b.length); i++) dif |= a.charCodeAt(i) ^ b.charCodeAt(i); return dif === 0; };
 async function senhaConfere(env, senha) {
@@ -618,7 +624,7 @@ export default {
       }
       req.papel = papel;
       // a equipe só vê: não muda ajustes, não importa vendas, não mexe em senhas
-      const soDono = ["/api/ajustes", "/api/vendas", "/api/equipe", "/api/links/vigiar"];
+      const soDono = ["/api/ajustes", "/api/vendas", "/api/equipe", "/api/links/vigiar", "/api/sair-de-todos"];
       if (papel !== "dono" && req.method === "POST" && soDono.includes(p)) return json({ erro: "Acesso só para ver. Peça para o dono mudar." }, 403);
       // as chaves das integrações de venda são só do dono (nem a equipe vê)
       if (papel !== "dono" && (p === "/api/integracoes" || p.startsWith("/api/ml/"))) return json({ erro: "Só o dono vê as integrações de venda." }, 403);
@@ -633,6 +639,10 @@ export default {
       if (p === "/api/eventos") return listarEventos(req, env);
       if (p === "/api/vendas" && req.method === "POST") return importarVendas(req, env);
       if (p === "/api/equipe" && req.method === "POST") return definirSenhaEquipe(req, env);
+      if (p === "/api/sair-de-todos" && req.method === "POST") {
+        await env.DB.prepare("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES ('login_v', ?)").bind(String(Date.now())).run();
+        return json({ ok: true });
+      }
       if (p === "/api/links/vigiar" && req.method === "POST") return json({ ok: true, conferidos: await vigiarLinks(env, 35) });
       if (p === "/api/historico") return historico(req, env);
       if (p === "/api/ajustes" && req.method === "POST") return salvarAjustes(req, env);

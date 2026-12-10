@@ -35,7 +35,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 .bt{min-height:40px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:rgba(7,16,28,.75);color:#fff;font-size:14px;font-weight:700}
 .bt.on{border-color:var(--g);color:var(--g)}
 /* cartão */
-#cartao{left:50%;top:84px;width:min(640px,calc(100% - 28px));transform:translate(-50%,-30px);opacity:0;transition:transform .45s cubic-bezier(.2,1.4,.4,1),opacity .3s;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 16px;padding:18px 22px;border-radius:28px;background:var(--el);backdrop-filter:blur(16px);border:2px solid var(--gold)}
+#cartao{left:50%;top:84px;width:min(780px,calc(100% - 28px));transform:translate(-50%,-30px);opacity:0;transition:transform .45s cubic-bezier(.2,1.4,.4,1),opacity .3s;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 16px;padding:18px 22px;border-radius:28px;background:var(--el);backdrop-filter:blur(16px);border:2px solid var(--gold)}
 #cartao.ver{transform:translate(-50%,0);opacity:1}
 #cartao.venda{border-color:var(--g)}
 #c-ic{grid-row:1/3;width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:var(--gold)}
@@ -483,6 +483,11 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
       <div class="h-gera-linha"><button class="bt destaque" type="submit">Salvar senha</button><button class="bt" type="button" id="h-equipe-apagar">Tirar acesso</button></div>
       <p id="h-equipe-msg" role="status"></p>
     </form>
+    <div class="h-pct so-dono" id="h-sair-todos-caixa">
+      <label>Sair de todos os aparelhos</label>
+      <p>Perdeu o celular ou trocou a senha? Isto desconecta o painel em todos os aparelhos, inclusive neste. Depois, entre de novo com a senha.</p>
+      <div class="h-gera-linha"><button class="bt" type="button" id="h-sair-todos">Sair de todos os aparelhos</button></div>
+    </div>
     <p class="h-dica" id="h-papel" hidden>Você entrou com a senha da equipe: dá para ver tudo, mas só o dono muda os ajustes.</p>
 
     <p class="h-nota">Comissão possível = o que você recebe <b>se</b> o clique virar compra. Clique não é venda: as vendas confirmadas aparecem no painel de afiliados do Mercado Livre. Local aproximado.</p>

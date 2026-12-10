@@ -1027,6 +1027,11 @@ async function senhaEquipe(corpo) {
 }
 $("h-equipe").addEventListener("submit", (ev) => { ev.preventDefault(); senhaEquipe({ senha: $("h-equipe-senha").value }); });
 $("h-equipe-apagar").addEventListener("click", () => senhaEquipe({ apagar: true }));
+$("h-sair-todos").addEventListener("click", async () => {
+  if (!confirm("Desconectar o painel em todos os aparelhos, inclusive neste?")) return;
+  const r = await fetch("/api/sair-de-todos", { method: "POST" }).catch(() => null);
+  if (r && r.ok) location.href = "/entrar";
+});
 
 // ---------- Vídeo do dia (replay em 9:16 para postar) ----------
 const LOGO = new Image(); LOGO.src = "/logo.png";
