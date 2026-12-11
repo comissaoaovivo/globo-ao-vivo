@@ -59,6 +59,17 @@
     var m = document.querySelector('meta[property="' + nome + '"], meta[name="' + nome + '"]');
     return m ? m.getAttribute("content") : "";
   }
+  // foto do produto: data-foto no botão, a imagem do cartão em volta do botão ou a imagem da página
+  function fotoDe(b, info) {
+    var f = b.getAttribute("data-foto") || (info && info.foto) || "";
+    for (var el = b.parentElement, i = 0; !f && el && i < 5; el = el.parentElement, i++) {
+      var img = el.querySelector("img");
+      if (img && (img.currentSrc || img.src) && (img.naturalWidth || 200) >= 80) f = img.currentSrc || img.src;
+    }
+    f = f || meta("og:image") || "";
+    try { f = new URL(f, location.href).href; } catch (e) { f = ""; }
+    return /^https:\/\//.test(f) ? f.slice(0, 400) : "";
+  }
   function enviar(dados, url) {
     var corpo = JSON.stringify(dados), alvo = url || destino;
     try {
@@ -87,7 +98,7 @@
     if (n !== 1) return false;
     visitaFeita = true;
     var produto = Object.keys(nomes)[0];
-    enviar({ produto: produto, origem: (visita && visita.origem) || "direto", links: links.slice(0, 5) }, new URL("/api/visita", eu.src).toString());
+    enviar({ produto: produto, origem: (visita && visita.origem) || "direto", links: links.slice(0, 5), foto: meta("og:image") || "" }, new URL("/api/visita", eu.src).toString());
     if (!window.fetch || eu.getAttribute("data-contador") === "nao") return true;
     fetch(new URL("/api/contador?produto=" + encodeURIComponent(produto), eu.src).toString(), { mode: "cors" })
       .then(function (r) { return r.json(); }).then(function (d) {
@@ -118,7 +129,8 @@
       categoria: alvo.getAttribute("data-categoria") || info.categoria || "",
       origem: (visita && visita.origem) || "direto",
       campanha: (visita && visita.campanha) || "",
-      link: alvo.getAttribute("href") || ""
+      link: alvo.getAttribute("href") || "",
+      foto: fotoDe(alvo, info)
     });
   }, true);
 })();

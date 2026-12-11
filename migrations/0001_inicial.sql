@@ -62,3 +62,6 @@ CREATE TABLE IF NOT EXISTS links (
   codigo     INTEGER,
   verificado INTEGER
 );
+
+-- Foto de cada produto (o botão manda; a sala de controle mostra). O servidor também cria esta tabela sozinho.
+CREATE TABLE IF NOT EXISTS fotos (produto TEXT PRIMARY KEY, url TEXT NOT NULL, ts INTEGER NOT NULL);

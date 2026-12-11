@@ -1,5 +1,5 @@
 {
-  // Globo ao Vivo · instalado pelo botão "Deploy to Cloudflare"
+  // Sala de controle · Comissão ao Vivo · instalada pelo botão "Deploy to Cloudflare"
   "name": "globo-ao-vivo",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",

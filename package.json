@@ -13,7 +13,7 @@
   "cloudflare": {
     "bindings": {
       "SENHA_PAINEL": {
-        "description": "A senha para entrar no seu painel. Use **pelo menos 12 caracteres** e guarde bem."
+        "description": "A senha para entrar na sua Sala de controle. Use **pelo menos 12 caracteres** e guarde bem."
       }
     }
   }

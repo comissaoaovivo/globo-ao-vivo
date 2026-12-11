@@ -410,8 +410,9 @@ async function registrarVenda(env, plataforma, v, ajuda) {
   await notificarTodos(env, {
     titulo: `✅ Venda confirmada${comissao != null ? ": + " + ajuda.brl(comissao) : ""}`,
     corpo: `${produto} · ${lugar}${veio} · ${nomeP}.`,
-    tag: "venda-" + agora, url: "/painel/",
+    tag: "venda-" + agora, url: "/painel/sala/",
   }, env.ENDERECO_PAINEL);
+  if (ajuda.verificarMetas) await ajuda.verificarMetas(env);
   return `venda ${pedido} registrada: ${produto}${comissao != null ? " · " + ajuda.brl(comissao) : ""} · ${lugar}`;
 }
 

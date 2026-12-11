@@ -120,6 +120,7 @@ async function registrarClique(req, env, ctx) {
   const campanha = limpa(dados.campanha, 60);
   const categoria = String(dados.categoria || "").trim().slice(0, 40) || null;
   const linkAfiliado = /^https:\/\/[^\s]{5,300}$/.test(String(dados.link || "")) ? String(dados.link) : null;
+  if (dados.foto) ctx.waitUntil(guardarFoto(env, produto, dados.foto));
 
   const cf = req.cf || {};
   const ip = req.headers.get("cf-connecting-ip") || "";
@@ -155,25 +156,57 @@ async function registrarClique(req, env, ctx) {
   return new Response(null, { status: 204, headers: cors });
 }
 
+// comissão em moeda estrangeira: guarda o valor original e a cotação, e grava a comissão já em reais
+let colunasMoeda = false;
+async function garantirColunasMoeda(env) {
+  if (colunasMoeda) return;
+  for (const col of ["moeda TEXT", "comissao_orig REAL", "cotacao REAL", "status TEXT"]) { // status: pendente, aprovada, paga ou cancelada
+    try { await env.DB.prepare(`ALTER TABLE vendas ADD COLUMN ${col}`).run(); } catch (e) { /* já existe */ }
+  }
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS eventos_chave ON eventos (chave)").run(); } catch (e) {}
+  colunasMoeda = true;
+}
+// quantos reais vale 1 unidade da moeda agora (cotação ao vivo; se falhar, a diária)
+const cotacoes = new Map();
+async function cotacaoEmReais(moeda) {
+  const m = String(moeda || "").toUpperCase();
+  if (!/^[A-Z]{3}$/.test(m) || m === "BRL") return 1;
+  const c = cotacoes.get(m); if (c && Date.now() - c.ts < 5 * 60000) return c.v;
+  let v = null;
+  try { const r = await fetch(`https://economia.awesomeapi.com.br/json/last/${m}-BRL`); if (r.ok) { const d = await r.json(); const x = Object.values(d)[0]; if (x && +x.bid > 0) v = +x.bid; } } catch (e) {}
+  if (!v) { try { const r = await fetch("https://open.er-api.com/v6/latest/BRL"); if (r.ok) { const d = await r.json(); if (d.rates && d.rates[m] > 0) v = 1 / d.rates[m]; } } catch (e) {} }
+  if (v) cotacoes.set(m, { v, ts: Date.now() });
+  return v;
+}
+
+// venda cancelada pelo programa (devolução) some do painel e das somas
+const SEM_CANCELADA = "NOT EXISTS (SELECT 1 FROM vendas c WHERE c.chave = eventos.chave AND eventos.tipo = 'venda' AND c.status = 'cancelada')";
 async function listarEventos(req, env) {
+  await garantirColunasMoeda(env);
   const desde = Math.max(0, parseInt(new URL(req.url).searchParams.get("desde") || "0", 10) || 0);
   const campos = "id, ts, tipo, produto, valor, cidade, uf, estado, pais, lat, lon, origem, categoria, site,"
-    + " (SELECT comissao FROM vendas WHERE vendas.chave = eventos.chave AND eventos.tipo = 'venda') AS comissao";
+    + " (SELECT comissao FROM vendas WHERE vendas.chave = eventos.chave AND eventos.tipo = 'venda') AS comissao,"
+    + " (SELECT moeda FROM vendas WHERE vendas.chave = eventos.chave AND eventos.tipo = 'venda') AS moeda,"
+    + " (SELECT comissao_orig FROM vendas WHERE vendas.chave = eventos.chave AND eventos.tipo = 'venda') AS comissaoOrig";
   const { results } = desde
-    ? await env.DB.prepare(`SELECT ${campos} FROM eventos WHERE id > ? ORDER BY id ASC LIMIT 50`).bind(desde).all()
-    : await env.DB.prepare(`SELECT ${campos} FROM eventos ORDER BY id DESC LIMIT 12`).all();
+    ? await env.DB.prepare(`SELECT ${campos} FROM eventos WHERE id > ? AND ${SEM_CANCELADA} ORDER BY id ASC LIMIT 50`).bind(desde).all()
+    : await env.DB.prepare(`SELECT ${campos} FROM eventos WHERE ${SEM_CANCELADA} ORDER BY id DESC LIMIT 12`).all();
   const eventos = desde ? results : results.reverse();
   const inicio = inicioDoDia(env.FUSO || "America/Sao_Paulo");
   const { results: soma } = await env.DB.prepare(
-    "SELECT tipo, COUNT(*) AS n, COALESCE(SUM(valor), 0) AS total FROM eventos WHERE ts >= ? GROUP BY tipo"
+    `SELECT tipo, COUNT(*) AS n, COALESCE(SUM(valor), 0) AS total FROM eventos WHERE ts >= ? AND ${SEM_CANCELADA} GROUP BY tipo`
   ).bind(inicio).all();
   const hoje = { cliques: 0, valorCliques: 0, vendas: 0, valorVendas: 0 };
   for (const s of soma) {
     if (s.tipo === "clique") { hoje.cliques = s.n; hoje.valorCliques = s.total; }
     if (s.tipo === "venda") { hoje.vendas = s.n; hoje.valorVendas = s.total; }
   }
+  // vendas de hoje (para a Sala de controle somar a comissão de cada venda no total do dia)
+  const { results: vendasDia } = await env.DB.prepare(
+    "SELECT eventos.valor, eventos.categoria, eventos.lat, eventos.lon, eventos.site, eventos.pais, eventos.produto, eventos.origem, vendas.comissao FROM eventos LEFT JOIN vendas ON vendas.chave = eventos.chave WHERE eventos.tipo = 'venda' AND eventos.ts >= ? AND COALESCE(vendas.status, '') <> 'cancelada' LIMIT 1000"
+  ).bind(inicio).all();
   const cfg = await lerConfig(env);
-  return json({ eventos, hoje, comissao: cfg.comissao, categorias: cfg.categorias, meta: cfg.meta, loja: cfg.nomeLoja || env.NOME_LOJA || "",
+  return json({ eventos, hoje, vendasDia, comissao: cfg.comissao, categorias: cfg.categorias, meta: cfg.meta, metaDiaR: cfg.metaDiaR, metaMesR: cfg.metaMesR, loja: cfg.nomeLoja || env.NOME_LOJA || "",
     aparencia: { tema: cfg.tema || "real", cor: cfg.cor || "", logoV: cfg.logoV || 0 }, vapid: env.VAPID_PUBLICA || "", agora: Date.now() });
 }
 
@@ -181,7 +214,7 @@ async function listarEventos(req, env) {
 const NOMES_ORIGEM = { instagram: "Instagram", tiktok: "TikTok", whatsapp: "WhatsApp", facebook: "Facebook", google: "Google",
   youtube: "YouTube", pinterest: "Pinterest", kwai: "Kwai", direto: "acesso direto", site: "próprio site", outro: "outro site" };
 const brl = (v) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const PADRAO = { comissao: 0, categorias: {}, meta: 0, silencio: false, silencioDe: 23, silencioAte: 7, resumo: true, alertaAlta: true, alertaParado: 6, contador: false, contadorMinimo: 5 };
+const PADRAO = { comissao: 0, categorias: {}, meta: 0, metaDiaR: 1000, metaMesR: 30000, silencio: false, silencioDe: 23, silencioAte: 7, resumo: true, alertaAlta: true, alertaParado: 6, alertaVendasDias: 2, contador: false, contadorMinimo: 5 };
 
 async function lerConfig(env) {
   const { results } = await env.DB.prepare("SELECT chave, valor FROM ajustes WHERE chave IN ('comissao', 'config')").all();
@@ -221,12 +254,17 @@ async function salvarAjustes(req, env) {
     for (const [k, v] of Object.entries(d.categorias).slice(0, 40)) { const n = pct(v); if (n != null) cfg.categorias[String(k).slice(0, 40)] = n; }
   }
   if ("meta" in d) cfg.meta = Math.max(0, Math.min(100000, parseInt(d.meta, 10) || 0));
+  // metas em reais da Sala de controle (valem em todas as telas)
+  const reais = (v) => { const n = Math.round(Number(String(v ?? "").replace(",", ".")) * 100) / 100; return Number.isFinite(n) && n > 0 && n <= 100000000 ? n : null; };
+  if ("metaDiaR" in d) { const n = reais(d.metaDiaR); if (n == null) return json({ erro: "Meta inválida." }, 400); cfg.metaDiaR = n; }
+  if ("metaMesR" in d) { const n = reais(d.metaMesR); if (n == null) return json({ erro: "Meta inválida." }, 400); cfg.metaMesR = n; }
   if ("silencio" in d) cfg.silencio = !!d.silencio;
   if ("silencioDe" in d) cfg.silencioDe = Math.max(0, Math.min(23, parseInt(d.silencioDe, 10) || 0));
   if ("silencioAte" in d) cfg.silencioAte = Math.max(0, Math.min(23, parseInt(d.silencioAte, 10) || 0));
   if ("resumo" in d) cfg.resumo = !!d.resumo;
   if ("alertaAlta" in d) cfg.alertaAlta = !!d.alertaAlta;
   if ("alertaParado" in d) cfg.alertaParado = Math.max(0, Math.min(48, parseInt(d.alertaParado, 10) || 0));
+  if ("alertaVendasDias" in d) cfg.alertaVendasDias = Math.max(0, Math.min(30, parseInt(d.alertaVendasDias, 10) || 0));
   if ("contador" in d) cfg.contador = !!d.contador;
   // aparência do painel: tema do globo, cor da marca, nome e logo
   if ("tema" in d && ["real", "noite", "dia", "neon"].includes(d.tema)) cfg.tema = d.tema;
@@ -256,7 +294,78 @@ async function lerPeriodo(env, dias, site, voltar = 0) {
   return results;
 }
 
+// mês até agora (para a Sala de controle): comissão dos cliques + vendas, vendas no globo e o mesmo período do mês passado
+async function resumoMes(env) {
+  await garantirColunasMoeda(env);
+  const fuso = env.FUSO || "America/Sao_Paulo", cfg = await lerConfig(env);
+  const diaDe = (ts) => +new Intl.DateTimeFormat("en-US", { timeZone: fuso, day: "numeric" }).format(new Date(ts));
+  const hoje0 = inicioDoDia(fuso), agora = Date.now();
+  const inicio = hoje0 - (diaDe(agora) - 1) * 86400000;
+  const inicioAnt = inicio - diaDe(inicio - 43200000) * 86400000; // dia 1º do mês passado
+  const fimAnt = inicioAnt + (agora - inicio); // mesmo pedaço do mês passado (ex.: 1º a 10)
+  const somar = async (de, ate) => {
+    const { results: cl } = await env.DB.prepare("SELECT valor, categoria, origem, produto FROM eventos WHERE tipo = 'clique' AND ts >= ? AND ts < ? LIMIT 20000").bind(de, ate).all();
+    const { results: vd } = await env.DB.prepare(
+      "SELECT eventos.valor, eventos.categoria, eventos.lat, eventos.lon, eventos.site, eventos.pais, eventos.uf, eventos.produto, eventos.origem, vendas.comissao FROM eventos LEFT JOIN vendas ON vendas.chave = eventos.chave WHERE eventos.tipo = 'venda' AND eventos.ts >= ? AND eventos.ts < ? AND COALESCE(vendas.status, '') <> 'cancelada' LIMIT 5000"
+    ).bind(de, ate).all();
+    const comCliques = cl.reduce((a, e) => a + (comissaoDe(cfg, e.valor, e.categoria) || 0), 0);
+    const comVendas = vd.reduce((a, v) => a + (v.comissao ?? comissaoDe(cfg, v.valor, v.categoria) ?? v.valor ?? 0), 0);
+    return { cliques: cl.length, comCliques: Math.round(comCliques * 100) / 100, vendas: vd.length, comVendas: Math.round(comVendas * 100) / 100, vd, cl };
+  };
+  const [mes, ant, antesHoje] = await Promise.all([somar(inicio, agora + 60000), somar(inicioAnt, fimAnt), somar(inicio, hoje0)]);
+  // comissão do mês por site (programa de afiliado) e por país, para os rankings da Sala de controle
+  const porSite = {}, porPais = {}, porOrigem = {}, porUF = {}, porProduto = {};
+  for (const v of mes.vd) {
+    const c = v.comissao ?? comissaoDe(cfg, v.valor, v.categoria) ?? v.valor ?? 0, si = v.site || "", pa = (v.pais || "BR").toUpperCase(), og = v.origem || "";
+    porSite[si] = Math.round(((porSite[si] || 0) + c) * 100) / 100; porPais[pa] = Math.round(((porPais[pa] || 0) + c) * 100) / 100;
+    porOrigem[og] = Math.round(((porOrigem[og] || 0) + c) * 100) / 100;
+    if (pa === "BR" && v.uf) { const u = String(v.uf).toUpperCase(); porUF[u] = Math.round(((porUF[u] || 0) + c) * 100) / 100; } // Brasil por estado
+    const pr = v.produto || "Produto", x = porProduto[pr] || [0, 0]; x[0]++; x[1] = Math.round((x[1] + c) * 100) / 100; porProduto[pr] = x;
+  }
+  // conversão: quantos cliques em Comprar viraram venda, por canal e por produto
+  const convOrigem = {}, convProduto = {};
+  const conta = (m, k, i) => { const x = m[k] || (m[k] = [0, 0]); x[i]++; };
+  for (const e of mes.cl) { conta(convOrigem, e.origem || "", 0); conta(convProduto, e.produto || "Produto", 0); }
+  for (const v of mes.vd) { conta(convOrigem, v.origem || "", 1); conta(convProduto, v.produto || "Produto", 1); }
+  // situação das comissões: do mês e o que ainda falta receber (de qualquer data)
+  const { results: st } = await env.DB.prepare("SELECT COALESCE(status, '') AS s, COUNT(*) AS n, SUM(comissao) AS c FROM vendas WHERE ts >= ? GROUP BY s").bind(inicio).all();
+  const situacao = {}; for (const r of st) situacao[r.s || "sem"] = [r.n, Math.round((r.c || 0) * 100) / 100];
+  const ar = await env.DB.prepare("SELECT COUNT(*) AS n, SUM(comissao) AS c FROM vendas WHERE status IN ('pendente', 'aprovada')").first();
+  const { results: rc } = await env.DB.prepare("SELECT eventos.site AS s, vendas.ts AS t, vendas.comissao AS c FROM vendas LEFT JOIN eventos ON eventos.chave = vendas.chave AND eventos.tipo = 'venda' WHERE vendas.status IN ('pendente', 'aprovada') ORDER BY vendas.ts LIMIT 3000").all();
+  // países que já tiveram venda antes de hoje (para comemorar a primeira venda num país novo)
+  const { results: pj } = await env.DB.prepare("SELECT DISTINCT UPPER(COALESCE(pais, 'BR')) AS p FROM eventos WHERE tipo = 'venda' AND ts < ? LIMIT 300").bind(hoje0).all();
+  // comissão CONFIRMADA (só vendas) de cada dia dos últimos 60 dias até ontem; cliques não entram, porque são só estimativa:
+  // serve para o alerta de recorde (melhor dia do mês) e para a sequência de dias batendo a meta
+  const de60 = hoje0 - 62 * 86400000, dataDe = new Intl.DateTimeFormat("en-CA", { timeZone: fuso, year: "numeric", month: "2-digit", day: "2-digit" });
+  const { results: lin } = await env.DB.prepare(
+    "SELECT eventos.ts, eventos.tipo, eventos.valor, eventos.categoria, vendas.comissao FROM eventos LEFT JOIN vendas ON vendas.chave = eventos.chave WHERE eventos.ts >= ? AND eventos.ts < ? AND NOT (eventos.tipo = 'venda' AND COALESCE(vendas.status, '') = 'cancelada') LIMIT 60000"
+  ).bind(de60, hoje0).all();
+  const porDia = {}, dias = {}, pico = { horas: Array(24).fill(0), n: 0 };
+  for (const e of lin) {
+    const c = e.tipo === "venda" ? (e.comissao ?? comissaoDe(cfg, e.valor, e.categoria) ?? e.valor ?? 0) : (comissaoDe(cfg, e.valor, e.categoria) || 0);
+    if (e.tipo === "venda") { pico.horas[horaLocal(env, e.ts)] += c; pico.n++; } // horário de pico das vendas (últimos 60 dias)
+    if (e.tipo !== "venda") continue;
+    const k = dataDe.format(new Date(e.ts)); dias[k] = Math.round(((dias[k] || 0) + c) * 100) / 100;
+    if (e.ts >= inicio) { const d = diaDe(e.ts); porDia[d] = (porDia[d] || 0) + c; }
+  }
+  let melhorDia = { dia: 0, valor: 0 };
+  for (const [d, v] of Object.entries(porDia)) if (v > melhorDia.valor) melhorDia = { dia: +d, valor: Math.round(v * 100) / 100 };
+  // vendas do mês em moeda estrangeira (moeda, valor original, quanto entrou em reais no dia da venda) para o ganho de câmbio
+  await garantirColunasMoeda(env);
+  const { results: fx } = await env.DB.prepare("SELECT moeda, comissao_orig, comissao FROM vendas WHERE ts >= ? AND moeda IS NOT NULL AND moeda <> 'BRL' AND comissao_orig IS NOT NULL LIMIT 5000").bind(inicio).all();
+  return json({
+    inicio, cliques: mes.cliques, comCliques: mes.comCliques, vendas: mes.vendas, comVendas: mes.comVendas,
+    pontos: mes.vd.filter((v) => v.lat != null).map((v) => [v.lat, v.lon]),
+    anterior: { comissao: Math.round((ant.comCliques + ant.comVendas) * 100) / 100, cliques: ant.cliques, vendas: ant.vendas, comVendas: ant.comVendas },
+    antesHoje: { comissao: Math.round((antesHoje.comCliques + antesHoje.comVendas) * 100) / 100, vendas: antesHoje.vendas, comVendas: antesHoje.comVendas, comCliques: antesHoje.comCliques },
+    convOrigem, convProduto: Object.fromEntries(Object.entries(convProduto).sort((a, b) => b[1][1] - a[1][1] || b[1][0] - a[1][0]).slice(0, 12)),
+    situacao, aReceber: [ar?.n || 0, Math.round((ar?.c || 0) * 100) / 100], receber: rc.map((r) => [r.s || "", r.t, r.c]),
+    porSite, porPais, porOrigem, porUF, porProduto: Object.fromEntries(Object.entries(porProduto).sort((a, b) => b[1][1] - a[1][1]).slice(0, 10)), pico, paisesAntes: pj.map((r) => r.p), melhorDia, dias, estrangeiras: fx.map((r) => [r.moeda, r.comissao_orig, r.comissao]),
+  });
+}
+
 async function historico(req, env) {
+  await garantirColunasMoeda(env);
   const q = Number(new URL(req.url).searchParams.get("dias"));
   const dias = [1, 7, 30].includes(q) ? q : 1;
   const site = String(new URL(req.url).searchParams.get("site") || "").slice(0, 120);
@@ -265,6 +374,8 @@ async function historico(req, env) {
   const fmtH = new Intl.DateTimeFormat("en-US", { timeZone: env.FUSO || "America/Sao_Paulo", hourCycle: "h23", hour: "2-digit", weekday: "short" });
   const SEM = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   const porHora = Array(24).fill(0), porDia = Array(7).fill(0);
+  // cliques de cada dia do período, do mais antigo para hoje (gráfico "por dia" da sala de controle)
+  const inicioPer = inicioDoDia(env.FUSO || "America/Sao_Paulo") - (dias - 1) * 86400000, porData = Array(dias).fill(0);
   const soma = (m, k, base, c) => { const x = m.get(k) || { ...base, n: 0, comissao: 0 }; x.n++; x.comissao += c || 0; m.set(k, x); };
   const prods = new Map(), ests = new Map(), orig = new Map(), camps = new Map(), cids = new Map();
   let total = 0;
@@ -273,6 +384,7 @@ async function historico(req, env) {
     total += c || 0;
     const p = Object.fromEntries(fmtH.formatToParts(new Date(e.ts)).map((x) => [x.type, x.value]));
     porHora[+p.hour]++; porDia[SEM[p.weekday]]++;
+    const iDia = Math.floor((e.ts - inicioPer) / 86400000); if (iDia >= 0 && iDia < dias) porData[iDia]++;
     soma(prods, e.produto, { produto: e.produto }, c);
     if (e.uf || e.estado) soma(ests, `${e.pais}|${e.uf || e.estado}`, { uf: e.uf, estado: e.estado, pais: e.pais }, c);
     soma(orig, e.origem || "desconhecida", { origem: e.origem || "desconhecida" }, c);
@@ -287,8 +399,9 @@ async function historico(req, env) {
 
   // período anterior, do mesmo tamanho (ex.: esta semana × semana passada)
   const antes = await lerPeriodo(env, dias, site, 1);
-  const origAntes = {}; let comAntes = 0;
-  for (const e of antes) { origAntes[e.origem || "desconhecida"] = (origAntes[e.origem || "desconhecida"] || 0) + 1; comAntes += comissaoDe(cfg, e.valor, e.categoria) || 0; }
+  const origAntes = {}, porHoraAntes = Array(24).fill(0); let comAntes = 0;
+  for (const e of antes) {
+    if (dias === 1) porHoraAntes[+Object.fromEntries(fmtH.formatToParts(new Date(e.ts)).map((x) => [x.type, x.value])).hour]++; origAntes[e.origem || "desconhecida"] = (origAntes[e.origem || "desconhecida"] || 0) + 1; comAntes += comissaoDe(cfg, e.valor, e.categoria) || 0; }
 
   // vistos × clicados (visitas às páginas de produto)
   const inicio = inicioDoDia(env.FUSO || "America/Sao_Paulo") - (dias - 1) * 86400000;
@@ -299,10 +412,16 @@ async function historico(req, env) {
     .map((v) => ({ ...v, taxa: v.vistas ? Math.min(100, Math.round((v.cliques / v.vistas) * 100)) : 0 }));
   const totalVistas = vis.reduce((a, v) => a + v.n, 0);
 
+  // comissão das vendas do período anterior (para comparar "ontem" na mesma régua: cliques + vendas)
+  const { results: vendAntes } = await env.DB.prepare(
+    "SELECT eventos.valor, eventos.categoria, vendas.comissao FROM eventos LEFT JOIN vendas ON vendas.chave = eventos.chave WHERE eventos.tipo = 'venda' AND eventos.ts >= ? AND eventos.ts < ? AND COALESCE(vendas.status, '') <> 'cancelada' LIMIT 5000"
+  ).bind(inicio - dias * 86400000, inicio).all();
+  const comVendasAntes = vendAntes.reduce((a, v) => a + (v.comissao ?? comissaoDe(cfg, v.valor, v.categoria) ?? v.valor ?? 0), 0);
+
   // vendas importadas do relatório de afiliado
-  const { results: vend } = await env.DB.prepare("SELECT produto, COUNT(*) AS n, SUM(comissao) AS c FROM vendas WHERE ts >= ? GROUP BY produto ORDER BY c DESC LIMIT 20").bind(inicio).all();
+  const { results: vend } = await env.DB.prepare("SELECT produto, COUNT(*) AS n, SUM(comissao) AS c FROM vendas WHERE ts >= ? AND COALESCE(status, '') <> 'cancelada' GROUP BY produto ORDER BY c DESC LIMIT 20").bind(inicio).all();
   const vendasN = vend.reduce((a, v) => a + v.n, 0), vendasC = vend.reduce((a, v) => a + (v.c || 0), 0);
-  const ultimaVenda = await env.DB.prepare("SELECT MAX(ts) AS ts, COUNT(*) AS n FROM vendas").first();
+  const ultimaVenda = await env.DB.prepare("SELECT MAX(ts) AS ts, COUNT(*) AS n FROM vendas WHERE COALESCE(status, '') <> 'cancelada'").first();
 
   // links de afiliado
   const { results: lks } = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM links GROUP BY status").all();
@@ -311,13 +430,13 @@ async function historico(req, env) {
 
   return json({
     dias, site, config: cfg, hoje: hojeN, papel: req.papel || "dono",
-    anterior: { cliques: antes.length, comissao: temPct ? Math.round(comAntes * 100) / 100 : null, origens: origAntes },
+    anterior: { cliques: antes.length, comissao: temPct ? Math.round(comAntes * 100) / 100 : null, comissaoVendas: Math.round(comVendasAntes * 100) / 100, origens: origAntes },
     visitas: { total: totalVistas, produtos: vistos },
     vendas: { n: vendasN, comissao: Math.round(vendasC * 100) / 100, produtos: vend, importadas: ultimaVenda.n, ultima: ultimaVenda.ts },
     links: { resumo: Object.fromEntries(lks.map((l) => [l.status, l.n])), quebrados },
     sites: sites.map((x) => x.site),
     total: { cliques: linhas.length, comissao: temPct ? Math.round(total * 100) / 100 : null },
-    porHora, porDia,
+    porHora, porDia, porData, porHoraAntes,
     produtos: top(prods, 8), estados: top(ests, 8), origens: top(orig, 12), campanhas: top(camps, 8), cidades: top(cids, 80),
     categoriasVistas: [...new Set(linhas.map((e) => e.categoria).filter(Boolean))],
     eventos: eventos.slice(0, 500),
@@ -391,6 +510,7 @@ async function registrarVisita(req, env) {
     await env.DB.prepare("INSERT INTO visitas (ts, produto, origem, site, chave) VALUES (?, ?, ?, ?, ?)")
       .bind(agora, produto, String(d.origem || "").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 30) || null, site.slice(0, 120), chave).run();
   }
+  if (d.foto) await guardarFoto(env, produto, d.foto);
   for (const l of (Array.isArray(d.links) ? d.links : []).slice(0, 5)) if (/^https:\/\/[^\s]{5,300}$/.test(String(l))) await guardarLink(env, String(l), produto);
   return new Response(null, { status: 204, headers: cors });
 }
@@ -408,6 +528,30 @@ async function contador(req, env) {
   const hoje = (await env.DB.prepare("SELECT COUNT(*) AS n FROM eventos WHERE ts >= ? AND tipo = 'clique'").bind(inicio).first()).n;
   const doProduto = produto ? (await env.DB.prepare("SELECT COUNT(*) AS n FROM eventos WHERE ts >= ? AND tipo = 'clique' AND produto = ?").bind(inicio, produto).first()).n : 0;
   return new Response(JSON.stringify({ ligado: true, hoje, produto: doProduto, minimo: cfg.contadorMinimo || 5 }), { headers: { ...cors, "content-type": "application/json" } });
+}
+
+// foto de cada produto (o botão manda a imagem do produto; a sala de controle mostra na lista)
+let tabelaFotos = false;
+async function criarFotos(env) {
+  if (tabelaFotos) return;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS fotos (produto TEXT PRIMARY KEY, url TEXT NOT NULL, ts INTEGER NOT NULL)").run();
+  tabelaFotos = true;
+}
+async function guardarFoto(env, produto, url) {
+  url = String(url || "").trim();
+  if (!produto || !/^https:\/\/[^\s"'<>]{5,400}$/.test(url)) return;
+  try {
+    await criarFotos(env);
+    await env.DB.prepare("INSERT INTO fotos (produto, url, ts) VALUES (?, ?, ?) ON CONFLICT(produto) DO UPDATE SET url = excluded.url, ts = excluded.ts")
+      .bind(produto, url, Date.now()).run();
+  } catch {}
+}
+async function listarFotos(env) {
+  try {
+    await criarFotos(env);
+    const { results } = await env.DB.prepare("SELECT produto, url FROM fotos ORDER BY ts DESC LIMIT 300").all();
+    return json({ fotos: Object.fromEntries(results.map((r) => [r.produto, r.url])) });
+  } catch { return json({ fotos: {} }); }
 }
 
 async function guardarLink(env, link, produto) {
@@ -462,6 +606,21 @@ async function alertaEmAlta(env, cfg, produto, agora, contato) {
 }
 
 // Sem cliques há muito tempo (só de dia, fora do horário silencioso): confere também se o site está no ar
+// aviso no celular quando passa N dias sem nenhuma venda confirmada (avisa uma vez por pausa)
+async function alertaVendasParadas(env, cfg) {
+  const dias = Number(cfg.alertaVendasDias ?? 2);
+  if (!dias || emSilencio(cfg, env)) return;
+  const h = horaLocal(env); if (h < 9 || h > 21) return;
+  await garantirColunasMoeda(env);
+  const ult = await env.DB.prepare("SELECT MAX(ts) AS ts FROM vendas WHERE COALESCE(status, '') <> 'cancelada'").first();
+  if (!ult || !ult.ts || Date.now() - ult.ts < dias * 86400000) return;
+  const est = await lerEstado(env);
+  if (est.vendasParadas === ult.ts) return; // já avisou desta pausa
+  est.vendasParadas = ult.ts; await salvarEstado(env, est);
+  const d = Math.floor((Date.now() - ult.ts) / 86400000);
+  await notificarTodos(env, { titulo: `Nenhuma venda confirmada há ${d} dias`, corpo: "Vale postar de novo, testar outro produto ou conferir os links. Se você importa os relatórios só de vez em quando, aumente o prazo deste aviso em Ajustes.", tag: "vendas-paradas", url: "/painel/sala/" }, env.ENDERECO_PAINEL);
+}
+
 async function alertaParado(env, cfg) {
   const horas = Number(cfg.alertaParado ?? 6);
   if (!horas || emSilencio(cfg, env)) return;
@@ -484,24 +643,71 @@ async function alertaParado(env, cfg) {
 async function importarVendas(req, env) {
   let d = {};
   try { d = await req.json(); } catch { return json({ erro: "dados" }, 400); }
-  if (d.limpar) { await env.DB.prepare("DELETE FROM vendas").run(); return json({ ok: true, apagadas: true }); }
+  if (d.limpar) { // apaga só as vendas importadas por relatório (as que chegaram pelo aviso automático, "v:...", ficam)
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM eventos WHERE tipo = 'venda' AND chave IN (SELECT chave FROM vendas WHERE chave NOT LIKE 'v:%')"),
+      env.DB.prepare("DELETE FROM vendas WHERE chave NOT LIKE 'v:%'"),
+    ]);
+    return json({ ok: true, apagadas: true });
+  }
   const linhas = Array.isArray(d.linhas) ? d.linhas.slice(0, 5000) : [];
-  let novas = 0;
+  await garantirColunasMoeda(env);
+  let novas = 0, atualizadas = 0;
+  const STATUS = ["pendente", "aprovada", "paga", "cancelada"], cmds = [], tipos = [];
   for (const l of linhas) {
-    const ts = Number(l.ts), comissao = Number(l.comissao);
-    if (!Number.isFinite(ts) || ts < 1e12 || !Number.isFinite(comissao)) continue;
+    const ts = Number(l.ts), original = Number(l.comissao);
+    if (!Number.isFinite(ts) || ts < 1e12 || !Number.isFinite(original)) continue;
+    // comissão em outra moeda (ex.: US$ 5 da Amazon EUA): converte para reais pela cotação de agora e guarda o original
+    const moeda = /^[A-Za-z]{3}$/.test(String(l.moeda || "")) ? String(l.moeda).toUpperCase() : "BRL";
+    const cot = moeda === "BRL" ? 1 : await cotacaoEmReais(moeda); // fica em memória por 5 min: uma busca por moeda
+    if (!cot) continue; // sem cotação não grava (para não somar US$ como se fosse R$)
+    const comissao = Math.round(original * cot * 100) / 100;
     const produto = String(l.produto || "").trim().slice(0, 160) || "Produto";
-    const chave = String(l.pedido || "").trim().slice(0, 80) || (await sha256([ts, produto, comissao].join("|")));
-    const r = await env.DB.prepare("INSERT OR IGNORE INTO vendas (ts, produto, comissao, valor, chave) VALUES (?, ?, ?, ?, ?)")
-      .bind(ts, produto, Math.round(comissao * 100) / 100, Number.isFinite(Number(l.valor)) ? Number(l.valor) : null, chave).run();
-    novas += r.meta?.changes || 0;
+    const site = String(l.site || "").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 60); // programa (ex.: amazon, awin-boticario)
+    const pedido = String(l.pedido || "").trim().slice(0, 80);
+    const chave = pedido ? (site ? `${site}:${pedido}` : pedido) : (await sha256([ts, produto, original, moeda, site].join("|")));
+    const auto = pedido && site ? `v:${site}:${pedido}` : "\u0000"; // a mesma venda já registrada pelo aviso automático da plataforma
+    const status = STATUS.includes(l.status) ? l.status : null;
+    const pais = /^[A-Za-z]{2}$/.test(String(l.pais || "")) ? String(l.pais).toUpperCase() : "BR";
+    const valor = l.valor !== null && l.valor !== "" && Number.isFinite(Number(l.valor)) ? Number(l.valor) : null;
+    const uf = pais === "BR" && /^[A-Za-z]{2}$/.test(String(l.uf || "")) ? String(l.uf).toUpperCase() : null;
+    const origem = String(l.origem || "").toLowerCase().replace(/[^a-z]/g, "").slice(0, 20) || null;
+    cmds.push(env.DB.prepare("INSERT OR IGNORE INTO vendas (ts, produto, comissao, valor, chave, moeda, comissao_orig, cotacao, status) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM eventos WHERE chave = ?)")
+      .bind(ts, produto, comissao, valor, chave, moeda, moeda === "BRL" ? null : original, moeda === "BRL" ? null : cot, status, auto)); tipos.push("nova");
+    // a mesma venda num relatório mais novo: atualiza a situação (pendente → paga, ou cancelada)
+    if (status) { cmds.push(env.DB.prepare("UPDATE vendas SET status = ? WHERE chave = ? AND COALESCE(status, '') <> ?").bind(status, chave, status)); tipos.push("sit"); }
+    // a Sala de controle e os resumos leem as vendas pela tabela de eventos: cria o evento se ainda não existe
+    cmds.push(env.DB.prepare("INSERT INTO eventos (ts, tipo, produto, valor, pais, uf, site, chave, origem) SELECT ?, 'venda', ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM vendas WHERE chave = ?) AND NOT EXISTS (SELECT 1 FROM eventos WHERE chave = ? AND tipo = 'venda')")
+      .bind(ts, produto, valor, pais, uf, site || null, chave, origem, chave, chave)); tipos.push("ev");
   }
-  if (novas) {
-    const { results } = await env.DB.prepare("SELECT SUM(comissao) AS c FROM (SELECT comissao FROM vendas ORDER BY id DESC LIMIT ?)").bind(novas).all();
-    const total = results[0]?.c || 0;
-    await notificarTodos(env, { titulo: "💵 Comissão confirmada", corpo: `+ ${brl(total)} em ${novas} ${novas === 1 ? "venda nova" : "vendas novas"} (relatório de afiliado).`, tag: "vendas", url: "/painel/#historico" }, env.ENDERECO_PAINEL);
+  for (let i = 0; i < cmds.length; i += 90) { // lotes: poucas idas ao banco mesmo com relatório grande
+    const rs = await env.DB.batch(cmds.slice(i, i + 90));
+    rs.forEach((r, j) => { const t = tipos[i + j], n = r.meta?.changes || 0; if (t === "nova") novas += n; else if (t === "sit") atualizadas += n; });
   }
-  return json({ ok: true, novas, lidas: linhas.length });
+  if (novas || atualizadas) await verificarMetas(env);
+  return json({ ok: true, novas, atualizadas, lidas: linhas.length });
+}
+
+// aviso no celular quando a comissão confirmada de hoje ou do mês passa da meta (uma vez por dia / por mês)
+async function verificarMetas(env) {
+  try {
+    await garantirColunasMoeda(env);
+    const fuso = env.FUSO || "America/Sao_Paulo", cfg = await lerConfig(env), hoje0 = inicioDoDia(fuso), agora = Date.now();
+    const dia = +new Intl.DateTimeFormat("en-US", { timeZone: fuso, day: "numeric" }).format(new Date(agora)), inicio = hoje0 - (dia - 1) * 86400000;
+    const chaveD = new Intl.DateTimeFormat("en-CA", { timeZone: fuso }).format(new Date(agora)), chaveM = chaveD.slice(0, 7);
+    const soma = async (de) => (await env.DB.prepare("SELECT SUM(comissao) AS c FROM vendas WHERE ts >= ? AND COALESCE(status, '') <> 'cancelada'").bind(de).first())?.c || 0;
+    const lido = async (k) => (await env.DB.prepare("SELECT valor FROM ajustes WHERE chave = ?").bind(k).first())?.valor;
+    const marca = (k, v) => env.DB.prepare("INSERT OR REPLACE INTO ajustes (chave, valor) VALUES (?, ?)").bind(k, v).run();
+    const [d, m] = await Promise.all([soma(hoje0), soma(inicio)]);
+    if (cfg.metaDiaR > 0 && d >= cfg.metaDiaR && (await lido("aviso_meta_dia")) !== chaveD) {
+      await marca("aviso_meta_dia", chaveD);
+      await notificarTodos(env, { titulo: "🎯 Meta de hoje batida!", corpo: `${brl(d)} de comissão confirmada hoje (meta ${brl(cfg.metaDiaR)}).`, tag: "meta-dia", url: "/painel/sala/" }, env.ENDERECO_PAINEL);
+    }
+    if (cfg.metaMesR > 0 && m >= cfg.metaMesR && (await lido("aviso_meta_mes")) !== chaveM) {
+      await marca("aviso_meta_mes", chaveM);
+      await notificarTodos(env, { titulo: "🏆 Meta do mês batida!", corpo: `${brl(m)} de comissão confirmada no mês (meta ${brl(cfg.metaMesR)}).`, tag: "meta-mes", url: "/painel/sala/" }, env.ENDERECO_PAINEL);
+    }
+  } catch (e) { /* aviso é extra: nunca atrapalha a venda */ }
 }
 
 async function definirSenhaEquipe(req, env) {
@@ -539,7 +745,7 @@ async function entrar(req, env) {
     return new Response(null, {
       status: 303,
       headers: {
-        location: "/painel/",
+        location: papel === "dono" ? "/painel/sala/" : "/painel/",
         "set-cookie": `${COOKIE}=${await criarToken(env, papel)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DIAS_LOGIN * 86400}${seguro(req)}`,
       },
     });
@@ -595,7 +801,7 @@ async function completarEnv(env, req) {
   return { ...env, ...extra };
 }
 
-const AJUDA = { json, lerConfig, comissaoDe, brl, NOMES_ORIGEM };
+const AJUDA = { json, lerConfig, comissaoDe, brl, NOMES_ORIGEM, verificarMetas };
 
 export default {
   async fetch(req, env, ctx) {
@@ -614,9 +820,9 @@ export default {
       return new Response(null, { status: 303, headers: { location: "/entrar", "set-cookie": `${COOKIE}=; Path=/; Max-Age=0` } });
     }
     if (p === "/entrar") return paginaEntrar(new URL(req.url).searchParams.has("erro"));
-    if (p === "/") return Response.redirect(new URL("/painel/", req.url).toString(), 302);
+    if (p === "/") return Response.redirect(new URL("/painel/sala/", req.url).toString(), 302);
 
-    if (p.startsWith("/painel") || p.startsWith("/api/eventos") || p.startsWith("/api/push") || p === "/api/historico" || p === "/api/ajustes" || p === "/api/exportar"
+    if (p.startsWith("/painel") || p.startsWith("/api/eventos") || p.startsWith("/api/push") || p === "/api/historico" || p === "/api/fotos" || p === "/api/mes" || p === "/api/ajustes" || p === "/api/exportar"
       || p === "/api/vendas" || p === "/api/equipe" || p.startsWith("/api/links") || p === "/api/integracoes" || p.startsWith("/api/ml/") || p === "/api/logo") {
       const papel = await autenticado(req, env);
       if (!papel) {
@@ -645,6 +851,8 @@ export default {
       }
       if (p === "/api/links/vigiar" && req.method === "POST") return json({ ok: true, conferidos: await vigiarLinks(env, 35) });
       if (p === "/api/historico") return historico(req, env);
+      if (p === "/api/fotos") return listarFotos(env);
+      if (p === "/api/mes") return resumoMes(env);
       if (p === "/api/ajustes" && req.method === "POST") return salvarAjustes(req, env);
       if (p === "/api/exportar") return exportar(req, env);
       if (p === "/api/push/inscrever" || p === "/api/push/sair") return push(req, env, p);
@@ -663,6 +871,7 @@ export default {
       const cfg = await lerConfig(env);
       if (horaLocal(env) === 22) await resumoDoDia(env);
       await alertaParado(env, cfg);
+      await alertaVendasParadas(env, cfg);
       await vigiarLinks(env, 35);
     })());
   },

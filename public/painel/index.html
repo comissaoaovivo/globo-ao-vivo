@@ -95,6 +95,8 @@ body.tv #cartao{top:24px}
 /* histórico */
 .bt.destaque{border-color:var(--g);color:var(--g)}
 #hist{position:fixed;inset:0;z-index:8;background:#07101c;overflow-y:auto;-webkit-overflow-scrolling:touch}
+html.embed body>*:not(#hist){display:none!important}html.embed #hist{display:block!important}html.embed #hist .h-topo #b-push{margin-left:auto}
+.h-atalhos{position:sticky;top:0;z-index:3;background:#07101c;padding:8px 0;flex-wrap:wrap}html.embed .h-sec,html.embed .h-resumo{scroll-margin-top:120px}
 .h-wrap{max-width:760px;margin:0 auto;padding:max(env(safe-area-inset-top),16px) 16px calc(env(safe-area-inset-bottom) + 32px)}
 .h-topo{display:flex;align-items:center;gap:14px;margin:6px 0 16px}
 .h-topo h1{margin:0;font-size:22px;font-weight:900}
@@ -192,6 +194,7 @@ body.gravando #faixa{visibility:visible}
 #g-saida{display:block;word-break:break-all;font-size:13px;color:#fff;background:#07101c;border-radius:10px;padding:10px;border:1px dashed var(--line)}
 #g-saida:empty{display:none}
 .h-importar label.bt{display:grid;place-items:center;cursor:pointer}
+.h-importar .v-soltar{min-height:64px;border:1.5px dashed var(--line);text-align:center}.h-importar .v-soltar.sobre{border-color:#2bff88;background:rgba(43,255,136,.08)}
 .bt.pequeno{min-height:36px;font-size:13px;opacity:.75}
 #va-url,#va-ml-volta,#va-campos input{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#07101c;color:#fff;font:700 14px Inter,sans-serif;padding:0 10px;width:100%}
 #va-avisos{margin:0;padding-left:18px;display:grid;gap:4px}#va-avisos .ok{color:var(--g)}#va-avisos .erro{color:#ff8a96}
@@ -367,7 +370,7 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
     <p class="h-dica">Quantas pessoas abriram a página do produto e quantas clicaram em Comprar. Taxa baixa = o produto atrai, mas a página não convence (foto, preço ou descrição).</p>
     <ol class="h-rank" id="h-vistos"></ol>
 
-    <h2 class="h-sec">Comissão real (vendas confirmadas)</h2>
+    <h2 class="h-sec" id="v-sec">Comissão real (vendas confirmadas)</h2>
     <div class="h-resumo">
       <div class="h-card verde"><span>Vendas confirmadas</span><b id="v-n">—</b></div>
       <div class="h-card verde"><span>Comissão real</span><b id="v-c">—</b></div>
@@ -376,8 +379,9 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
     </div>
     <ol class="h-rank" id="v-produtos"></ol>
     <div class="h-importar so-dono" id="v-importar">
-      <p class="h-dica">Baixe o relatório de vendas no painel de afiliados do Mercado Livre (planilha CSV) e importe aqui. O app soma só as vendas novas.</p>
-      <label class="bt" for="v-arquivo">📄 Importar relatório (CSV)</label>
+      <p class="h-dica">Baixe o relatório de vendas (planilha CSV) no painel de afiliados de cada programa e importe aqui: Mercado Livre, Amazon, Shopee, Awin, Impact e outros. O app soma só as vendas novas, converte outras moedas para reais e atualiza a situação (pendente, aprovada, paga ou cancelada) quando você importar um relatório mais novo.</p>
+      <label>Programa do relatório<select id="v-prog"></select></label>
+      <label class="bt v-soltar" for="v-arquivo" id="v-soltar">📄 Escolher ou arrastar o relatório (CSV)</label>
       <input type="file" id="v-arquivo" accept=".csv,text/csv" hidden>
       <div id="v-mapa" hidden>
         <p class="h-dica">Diga qual coluna é cada informação:</p>
@@ -410,7 +414,7 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
       <button class="bt pequeno" type="button" id="va-trocar">Trocar a chave secreta (os endereços antigos param de funcionar)</button>
     </div>
 
-    <h2 class="h-sec">Links de afiliado</h2>
+    <h2 class="h-sec" id="l-sec">Links de afiliado</h2>
     <p class="h-dica" id="l-resumo"></p>
     <ol class="h-rank" id="l-quebrados"></ol>
     <p class="h-dica">O vigia confere, uma vez por semana, se cada link curto ainda existe. Ele não entra no anúncio (isso contaria como visita falsa), então não vê anúncio pausado.</p>
@@ -433,6 +437,10 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
         <div id="h-cats"></div>
       </fieldset>
 
+      <label for="h-meta-dia-r">Meta de comissão confirmada por dia</label>
+      <div class="h-pct-linha"><span>R$</span><input id="h-meta-dia-r" inputmode="numeric" autocomplete="off" placeholder="1000"></div>
+      <label for="h-meta-mes-r">Meta de comissão confirmada por mês</label>
+      <div class="h-pct-linha"><span>R$</span><input id="h-meta-mes-r" inputmode="numeric" autocomplete="off" placeholder="30000"></div>
       <label for="h-meta-in">Meta de cliques por dia</label>
       <div class="h-pct-linha"><input id="h-meta-in" inputmode="numeric" autocomplete="off" placeholder="ex.: 50"><span>cliques</span></div>
 
@@ -440,6 +448,8 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
       <label class="h-check"><input type="checkbox" id="h-alta"> Avisar quando um produto estiver em alta</label>
       <label for="h-parado">Avisar se ficar sem cliques por</label>
       <div class="h-pct-linha"><select id="h-parado"><option value="0">não avisar</option><option value="3">3 horas</option><option value="6">6 horas</option><option value="12">12 horas</option><option value="24">24 horas</option></select></div>
+      <label for="h-vparadas">Avisar se ficar sem vendas confirmadas por</label>
+      <div class="h-pct-linha"><select id="h-vparadas"><option value="0">não avisar</option><option value="1">1 dia</option><option value="2">2 dias</option><option value="3">3 dias</option><option value="5">5 dias</option><option value="7">7 dias</option><option value="14">14 dias</option></select></div>
       <label class="h-check"><input type="checkbox" id="h-contador"> Mostrar no site "N cliques em Comprar hoje neste produto"</label>
       <div class="h-pct-linha" id="h-contador-min">só a partir de <input id="h-contador-n" inputmode="numeric" autocomplete="off" placeholder="5"> cliques</div>
       <label class="h-check"><input type="checkbox" id="h-silencio"> Horário silencioso (sem avisos de clique)</label>
@@ -460,7 +470,7 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
       <label for="ap-cor">Cor da sua marca (vendas, destaques e contorno do Brasil)</label>
       <div class="h-pct-linha"><input type="color" id="ap-cor" value="#2bff88" style="width:64px;height:44px;padding:2px"><button class="bt pequeno" type="button" id="ap-cor-padrao">Voltar ao verde</button></div>
       <label for="ap-nome">Nome no topo do painel</label>
-      <div class="h-pct-linha"><input id="ap-nome" maxlength="40" autocomplete="off" placeholder="ex.: VITRINE DA PELE" style="width:100%;text-align:left;font-size:16px;padding:0 12px"></div>
+      <div class="h-pct-linha"><input id="ap-nome" maxlength="40" autocomplete="off" placeholder="ex.: MINHA LOJA" style="width:100%;text-align:left;font-size:16px;padding:0 12px"></div>
       <label>Seu logo (PNG ou JPG, de preferência quadrado)</label>
       <div class="h-gera-linha"><label class="bt" for="ap-logo" style="display:grid;place-items:center;cursor:pointer">🖼️ Escolher logo</label><input type="file" id="ap-logo" accept="image/png,image/jpeg,image/webp" hidden><button class="bt" type="button" id="ap-tirar-logo">Tirar logo</button></div>
       <button class="bt destaque h-salvar" type="submit">Salvar aparência</button>
@@ -469,7 +479,7 @@ body.equipe .so-dono,body.equipe #h-form{display:none!important}
 
     <div class="h-pct">
       <label>Sons deste aparelho</label>
-      <p>Cada celular, computador ou TV escolhe os seus.</p>
+      <p>Bônus: 5 sons para a Sala tocar no clique e na venda. Cada celular, computador ou TV escolhe os seus.</p>
       <div class="h-gera-linha"><label style="display:grid;gap:6px">Clique em Comprar<select id="som-clique"></select></label><button class="bt" type="button" id="ouvir-clique" style="flex:0 0 auto;align-self:end">▶ Ouvir</button></div>
       <div class="h-gera-linha"><label style="display:grid;gap:6px">Venda confirmada<select id="som-venda"></select></label><button class="bt" type="button" id="ouvir-venda" style="flex:0 0 auto;align-self:end">▶ Ouvir</button></div>
     </div>

@@ -16,6 +16,10 @@ const INTERVALO = 4000;          // ms entre as consultas de cliques novos
 const LIMITE_PONTOS = 40;        // pontos que ficam no globo
 const REDUZIR = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = (id) => document.getElementById(id);
+// ?embed=1: aberto dentro da Sala de controle (botão ⚙): mostra só ajustes e ferramentas, sem globo e sem som
+const EMBED = new URLSearchParams(location.search).has("embed");
+if (EMBED) document.documentElement.classList.add("embed");
+const avisarSala = (tipo) => { if (EMBED && parent !== window) parent.postMessage({ sala: tipo }, location.origin); };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const p01 = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
 const eOut = (k) => 1 - Math.pow(1 - k, 3);
@@ -323,7 +327,7 @@ const PACOTE = {
   moedas: ["Moedas", [[2637, 0, 1], [3136, 0.07, 0.8], [2637, 0.14, 0.7], [3520, 0.21, 0.95]], 1.0],
   caixa: ["Caixa registradora", [[1568, 0, 0.55], [2093, 0.05, 0.65], [4186, 0.19, 1], [3136, 0.27, 0.8], [4186, 0.35, 0.6]], 1.4],
 };
-const audioDe = (k) => { const [, notas, dur] = PACOTE[k] || PACOTE.brilho; return new Audio(wav(notas, dur)); };
+const audioDe = (k, tipo) => { if (!PACOTE[k] && tipo) return new Audio("/painel/sala/sons/" + tipo + ".mp3"); const [, notas, dur] = PACOTE[k] || PACOTE.brilho; return new Audio(wav(notas, dur)); };
 const SONS = {
   clique: audioDe(localStorage.getItem("som-clique") || "brilho"),
   venda: audioDe(localStorage.getItem("som-venda") || "conquista"),
@@ -369,6 +373,7 @@ document.addEventListener("visibilitychange", () => {
 document.addEventListener("pointerdown", manterTelaAcesa, { once: true });
 let somPendente = null;
 function tocar(tipo) {
+  if (EMBED) return;
   if (!somLigado) return;
   if (!liberado) { somPendente = tipo; return; } // toca assim que a pessoa tocar na tela
   const a = SONS[tipo === "venda" ? "venda" : "clique"];
@@ -586,6 +591,7 @@ addEventListener("keydown", (e) => {
 setTimeout(() => $("dica").classList.add("some"), 6000);
 let ultimo = performance.now() / 1000;
 function quadro() {
+  if (EMBED) return; // dentro da Sala o globo deste painel não é desenhado
   const t = performance.now() / 1000, dt = Math.min(0.05, t - ultimo); ultimo = t;
   nuvemDesloc.value = t * 0.00004;
   if (!voo && !toques.size && (Math.abs(giro.lon) + Math.abs(giro.lat)) > 0.5) { // continua girando um pouco ao soltar
@@ -826,7 +832,8 @@ async function carregarHistorico() {
   $("v-n").textContent = vd.importadas ? vd.n : "—";
   $("v-c").textContent = vd.importadas ? dinheiro(vd.comissao) : "Importe o relatório";
   $("v-c").classList.toggle("peq", !vd.importadas);
-  $("v-taxa").textContent = vd.importadas && d.total.cliques ? `${((vd.n / d.total.cliques) * 100).toFixed(1).replace(".", ",")}%` : "—";
+  // vendas que não vieram de cliques deste site (ex.: relatório com vendas de outros canais) deixam a taxa sem sentido: só mostra até 100%
+  $("v-taxa").textContent = vd.importadas && d.total.cliques && vd.n <= d.total.cliques ? `${((vd.n / d.total.cliques) * 100).toFixed(1).replace(".", ",")}%` : "—";
   $("v-ultima").textContent = vd.ultima ? new Date(vd.ultima).toLocaleDateString("pt-BR") : "nenhuma ainda";
   ranking("v-produtos", vd.produtos.map((x) => ({ produto: x.produto, n: x.n, comissao: x.c })), (x) => x.produto);
   $("v-produtos").querySelectorAll(".v").forEach((x) => (x.textContent = x.textContent.replace("clique", "venda")));
@@ -868,9 +875,12 @@ function preencherAjustes(cfg, vistas) {
     linha.append(el("span", null, c), inp); caixa.append(linha);
   }
   $("h-meta-in").value = cfg.meta || "";
+  $("h-meta-dia-r").value = cfg.metaDiaR || 1000;
+  $("h-meta-mes-r").value = cfg.metaMesR || 30000;
   $("h-resumo").checked = cfg.resumo !== false;
   $("h-alta").checked = cfg.alertaAlta !== false;
   $("h-parado").value = String(cfg.alertaParado ?? 6);
+  $("h-vparadas").value = String(cfg.alertaVendasDias ?? 2);
   $("h-contador").checked = !!cfg.contador;
   $("h-contador-n").value = cfg.contadorMinimo || 5;
   $("h-contador-min").hidden = !cfg.contador;
@@ -901,18 +911,36 @@ $("h-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const categorias = {};
   document.querySelectorAll("#h-cats input").forEach((i) => { if (i.value.trim()) categorias[i.dataset.cat] = i.value; });
-  const corpo = { categorias, meta: $("h-meta-in").value, resumo: $("h-resumo").checked, silencio: $("h-silencio").checked,
+  const corpo = { categorias, meta: $("h-meta-in").value, metaDiaR: $("h-meta-dia-r").value, metaMesR: $("h-meta-mes-r").value, resumo: $("h-resumo").checked, silencio: $("h-silencio").checked,
     silencioDe: $("h-sil-de").value, silencioAte: $("h-sil-ate").value,
-    alertaAlta: $("h-alta").checked, alertaParado: $("h-parado").value, contador: $("h-contador").checked, contadorMinimo: $("h-contador-n").value };
+    alertaAlta: $("h-alta").checked, alertaParado: $("h-parado").value, alertaVendasDias: $("h-vparadas").value, contador: $("h-contador").checked, contadorMinimo: $("h-contador-n").value };
   if ($("h-pct").value.trim()) corpo.comissao = $("h-pct").value;
   const r = await fetch("/api/ajustes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo) });
   const d = await r.json().catch(() => ({}));
   $("h-pct-msg").style.color = r.ok ? "var(--g)" : "var(--red)";
   $("h-pct-msg").textContent = r.ok ? "Ajustes salvos ✓" : d.erro || "Não deu para salvar.";
+  if (r.ok) avisarSala("ajustes");
   if (r.ok) { document.activeElement?.blur(); carregarHistorico().catch(() => {}); }
 });
 setInterval(() => { if (!$("hist").hidden && !document.hidden && !$("h-form").contains(document.activeElement)) carregarHistorico().catch(() => {}); }, 15000);
-if (location.hash === "#historico") abrirHistorico(true);
+if (location.hash === "#historico" || EMBED) abrirHistorico(true);
+if (EMBED) {
+  $("h-titulo").textContent = "Ajustes e ferramentas";
+  $("h-voltar").hidden = true;
+  const topo = document.querySelector("#hist .h-topo"), push = $("b-push");
+  topo.append(push);
+  // atalhos para as partes mais usadas
+  const nav = document.createElement("div"); nav.className = "h-periodo h-atalhos";
+  [["Importar vendas", "v-sec"], ["Vendas automáticas", "vendas-auto"], ["Avisos e metas", "ajustes"], ["Links de afiliado", "l-sec"], ["Cliques", "h-cliques"]].forEach(([t, id]) => {
+    const alvo = $(id); if (!alvo) return;
+    const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = t;
+    b.addEventListener("click", () => alvo.scrollIntoView({ behavior: "smooth", block: "start" }));
+    nav.append(b);
+  });
+  topo.after(nav);
+  const ir = new URLSearchParams(location.search).get("ir");
+  if (ir && $(ir)) setTimeout(() => $(ir).scrollIntoView({ block: "start" }), 600);
+}
 addEventListener("hashchange", () => { if (location.hash === "#historico") abrirHistorico(true); });
 
 // ---------- Gerador de links com rastreio ----------
@@ -969,41 +997,94 @@ const dataBr = (v) => {
   if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 12), +(m[5] || 0), +(m[6] || 0)).getTime();
   return null;
 };
-const CAMPOS = [["data", "Data da venda", /data|date|dia/i], ["produto", "Produto", /produto|t[ií]tulo|item|descri|nome|product/i],
-  ["comissao", "Comissão", /comiss|ganho|commission|earning/i], ["valor", "Valor da venda (opcional)", /valor|pre[cç]o|total|price|amount/i],
-  ["pedido", "Nº do pedido (opcional)", /pedido|order|venda|id/i]];
+const CAMPOS = [["data", "Data da venda", /data|date|dia|fecha/i], ["produto", "Produto", /produto|t[ií]tulo|item|descri|product|nombre/i],
+  ["comissao", "Comissão", /comiss|ganho|commission|earning|payout|comisi/i], ["valor", "Valor da venda (opcional)", /valor|pre[cç]o|total|price|amount|monto|precio|revenue/i],
+  ["pedido", "Nº do pedido (opcional)", /pedido|order|transa|venda|id/i], ["status", "Situação (opcional)", /status|situa[cç]|estado|state/i],
+  ["moeda", "Moeda (opcional)", /moeda|currency|moneda/i], ["pais", "País (opcional)", /pa[ií]s|country|region/i],
+  ["loja", "Loja / anunciante (opcional)", /anunciante|advertiser|merchant|loja|brand|marca|programa|campaign name/i]];
+const OPCIONAIS = ["valor", "pedido", "status", "moeda", "pais", "loja"];
+// cada programa: moeda e país padrão (quando a planilha não diz) e se é rede com várias lojas
+const PROGS = [["mercadolivre", "Mercado Livre", "BRL", "BR"], ["amazon", "Amazon Brasil", "BRL", "BR"], ["amazon-us", "Amazon EUA", "USD", "US"],
+  ["amazon-uk", "Amazon Reino Unido", "GBP", "GB"], ["amazon-es", "Amazon Espanha", "EUR", "ES"], ["amazon-de", "Amazon Alemanha", "EUR", "DE"],
+  ["amazon-fr", "Amazon França", "EUR", "FR"], ["amazon-it", "Amazon Itália", "EUR", "IT"], ["amazon-ca", "Amazon Canadá", "CAD", "CA"],
+  ["amazon-mx", "Amazon México", "MXN", "MX"], ["amazon-jp", "Amazon Japão", "JPY", "JP"], ["shopee", "Shopee", "BRL", "BR"], ["tiktok", "TikTok Shop", "BRL", "BR"],
+  ["awin", "Awin (rede)", "EUR", "GB", true], ["impact", "Impact (rede)", "USD", "US", true], ["rakuten", "Rakuten (rede)", "USD", "US", true],
+  ["admitad", "Admitad (rede)", "USD", "US", true], ["flexoffers", "FlexOffers (rede)", "USD", "US", true], ["sovrn", "Sovrn (rede)", "USD", "US", true],
+  ["", "Outro programa (em reais, Brasil)", "BRL", "BR"]];
+for (const [k, n] of PROGS) $("v-prog").append(new Option(n, k));
+const progAtual = () => PROGS.find((p) => p[0] === $("v-prog").value) || PROGS[0];
+// situação: a planilha de cada programa usa palavras diferentes
+const situacaoDe = (t) => {
+  t = String(t || "").toLowerCase();
+  if (!t.trim()) return null;
+  if (/cancel|declin|rejeit|reject|recus|devol|refund|reembols|revers|void|estorn|negad/.test(t)) return "cancelada";
+  if (/pag[oa]|paid|liquid|settled|recebid/.test(t)) return "paga";
+  if (/aprov|approv|confirm|valid|accept|locked|conclu/.test(t)) return "aprovada";
+  if (/pend|aguard|open|process|análise|analise|espera|review|hold/.test(t)) return "pendente";
+  return null;
+};
+const NOMES_SIT = { pendente: "⏳ pendente", aprovada: "✓ aprovada", paga: "💰 paga", cancelada: "✕ cancelada" };
 function previaVendas() {
   const col = Object.fromEntries(CAMPOS.map(([k]) => [k, $("v-col-" + k).value]));
-  const prontas = csvLinhas.map((l) => ({ ts: dataBr(l[col.data]), produto: l[col.produto], comissao: numeroBr(l[col.comissao]),
-    valor: col.valor !== "" ? numeroBr(l[col.valor]) : null, pedido: col.pedido !== "" ? l[col.pedido] : "" })).filter((x) => x.ts && x.comissao != null);
-  const total = prontas.reduce((a, x) => a + x.comissao, 0);
-  $("v-previa").textContent = `${prontas.length} de ${csvLinhas.length} linhas entendidas · comissão somada ${dinheiro(total)}` +
-    (prontas[0] ? ` · exemplo: ${new Date(prontas[0].ts).toLocaleDateString("pt-BR")}, ${prontas[0].produto}, ${dinheiro(prontas[0].comissao)}` : "");
+  const [pk, , moedaP, paisP, rede] = progAtual(), usa = (k) => col[k] !== "" && col[k] != null;
+  const slug = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+  const prontas = csvLinhas.map((l) => {
+    const m = usa("moeda") && /^[A-Za-z]{3}$/.test(String(l[col.moeda]).trim()) ? String(l[col.moeda]).trim().toUpperCase() : moedaP;
+    const p = usa("pais") && /^[A-Za-z]{2}$/.test(String(l[col.pais]).trim()) ? String(l[col.pais]).trim().toUpperCase() : paisP;
+    const loja = usa("loja") ? slug(l[col.loja]) : "";
+    const site = pk.startsWith("amazon") ? "amazon" : rede && loja ? `${pk}-${loja}` : pk || (loja || "");
+    return { ts: dataBr(l[col.data]), produto: l[col.produto], comissao: numeroBr(l[col.comissao]), valor: usa("valor") ? numeroBr(l[col.valor]) : null,
+      pedido: usa("pedido") ? l[col.pedido] : "", status: usa("status") ? situacaoDe(l[col.status]) : null, moeda: m, pais: p, site };
+  }).filter((x) => x.ts && x.comissao != null);
+  const porMoeda = {}, porSit = {};
+  for (const x of prontas) { porMoeda[x.moeda] = (porMoeda[x.moeda] || 0) + x.comissao; if (x.status) porSit[x.status] = (porSit[x.status] || 0) + 1; }
+  const fm = (cod, v) => { try { return v.toLocaleString("pt-BR", { style: "currency", currency: cod }); } catch (e) { return cod + " " + v.toFixed(2); } };
+  $("v-previa").textContent = `${prontas.length} de ${csvLinhas.length} linhas entendidas · comissão: ${Object.entries(porMoeda).map(([c, v]) => fm(c, v)).join(" + ") || "—"}` +
+    (Object.keys(porSit).length ? ` · ${Object.entries(porSit).map(([s, n]) => `${n} ${NOMES_SIT[s]}`).join(", ")}` : "") +
+    (Object.keys(porMoeda).some((c) => c !== "BRL") ? " · outras moedas viram reais pela cotação de agora" : "") +
+    (prontas[0] ? ` · exemplo: ${new Date(prontas[0].ts).toLocaleDateString("pt-BR")}, ${prontas[0].produto}, ${fm(prontas[0].moeda, prontas[0].comissao)}` : "");
   return prontas;
 }
-$("v-arquivo").addEventListener("change", async () => {
-  const f = $("v-arquivo").files[0]; if (!f) return;
+$("v-prog").addEventListener("change", () => { if (!$("v-mapa").hidden) previaVendas(); });
+// arrastar o arquivo para a caixa
+const caixaSoltar = $("v-soltar");
+for (const ev of ["dragenter", "dragover"]) caixaSoltar.addEventListener(ev, (e) => { e.preventDefault(); caixaSoltar.classList.add("sobre"); });
+for (const ev of ["dragleave", "drop"]) caixaSoltar.addEventListener(ev, () => caixaSoltar.classList.remove("sobre"));
+caixaSoltar.addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) abrirCsv(f); });
+$("v-arquivo").addEventListener("change", () => { const f = $("v-arquivo").files[0]; if (f) abrirCsv(f); });
+async function abrirCsv(f) {
+  // tenta reconhecer o programa pelo nome do arquivo
+  const nm = f.name.toLowerCase().replace(/[_ ]/g, "-"), porTamanho = PROGS.filter(([k]) => k).sort((a, b) => b[0].length - a[0].length);
+  const achou = porTamanho.find(([k]) => nm.includes(k) || nm.includes(k.replace("-", ""))) || porTamanho.find(([k]) => nm.includes(k.split("-")[0]));
+  if (achou) $("v-prog").value = achou[0];
   const todas = lerCsv(await f.text());
   csvCab = todas[0] || []; csvLinhas = todas.slice(1);
   const caixa = $("v-colunas"); caixa.textContent = "";
   for (const [k, rotulo, rx] of CAMPOS) {
     const lab = el("label", null, rotulo), sel = el("select"); sel.id = "v-col-" + k;
-    if (k === "valor" || k === "pedido") sel.append(new Option("— não usar —", ""));
+    if (OPCIONAIS.includes(k)) sel.append(new Option("— não usar —", ""));
     csvCab.forEach((c, i) => sel.append(new Option(c || `coluna ${i + 1}`, i)));
-    const achou = csvCab.findIndex((c) => rx.test(c) && !(k === "valor" && /comiss/i.test(c)) && !(k === "pedido" && /data/i.test(c)));
+    const achou = csvCab.findIndex((c) => rx.test(c) && !(k === "valor" && /comiss/i.test(c)) && !(k === "pedido" && /data|date|fecha|dia/i.test(c)) && !(k === "produto" && /id$|c[oó]d/i.test(c)));
     if (achou >= 0) sel.value = achou;
     sel.addEventListener("change", previaVendas); lab.append(sel); caixa.append(lab);
   }
   $("v-mapa").hidden = false; $("v-msg").textContent = ""; previaVendas();
-});
+}
 $("v-cancelar").addEventListener("click", () => { $("v-mapa").hidden = true; $("v-arquivo").value = ""; });
 $("v-confirmar").addEventListener("click", async () => {
   const linhas = previaVendas();
   if (!linhas.length) { $("v-msg").textContent = "Nenhuma linha com data e comissão: confira as colunas."; return; }
-  const r = await fetch("/api/vendas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ linhas }) });
-  const d = await r.json().catch(() => ({}));
-  $("v-msg").textContent = r.ok ? `${plural(d.novas, "venda nova importada", "vendas novas importadas")} (${d.lidas - d.novas} já existiam).` : d.erro || "Não deu para importar.";
+  let r = null, d = { novas: 0, atualizadas: 0, lidas: 0 };
+  for (let i = 0; i < linhas.length; i += 200) {
+    $("v-msg").textContent = `Importando… ${Math.min(i + 200, linhas.length)} de ${linhas.length}`;
+    r = await fetch("/api/vendas", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ linhas: linhas.slice(i, i + 200) }) });
+    const p = await r.json().catch(() => ({}));
+    if (!r.ok) { d = p; break; }
+    d.novas += p.novas || 0; d.atualizadas += p.atualizadas || 0; d.lidas += p.lidas || 0;
+  }
+  $("v-msg").textContent = r.ok ? `${plural(d.novas, "venda nova importada", "vendas novas importadas")} (${d.lidas - d.novas} já existiam${d.atualizadas ? `; ${d.atualizadas} com situação atualizada` : ""}).` : d.erro || "Não deu para importar.";
   if (r.ok) { $("v-mapa").hidden = true; $("v-arquivo").value = ""; carregarHistorico().catch(() => {}); }
+  avisarSala("vendas");
 });
 $("v-limpar").addEventListener("click", async () => {
   if (!confirm("Apagar todas as vendas importadas? Você pode importar o relatório de novo depois.")) return;
@@ -1297,7 +1378,8 @@ $("ap-cor-padrao")?.addEventListener("click", () => { $("ap-cor").value = "#2bff
 for (const tipo of ["clique", "venda"]) {
   const sel = $("som-" + tipo); if (!sel) continue;
   for (const [k, [nome]] of Object.entries(PACOTE)) sel.append(new Option(nome, k));
-  sel.value = localStorage.getItem("som-" + tipo) || (tipo === "clique" ? "brilho" : "conquista");
-  sel.addEventListener("change", () => { localStorage.setItem("som-" + tipo, sel.value); SONS[tipo] = audioDe(sel.value); SONS[tipo].play().catch(() => {}); });
+  sel.value = PACOTE[localStorage.getItem("som-" + tipo)] ? localStorage.getItem("som-" + tipo) : (tipo === "clique" ? "brilho" : "conquista");
+  SONS[tipo] = audioDe(sel.value, tipo);
+  sel.addEventListener("change", () => { localStorage.setItem("som-" + tipo, sel.value); SONS[tipo] = audioDe(sel.value, tipo); SONS[tipo].play().catch(() => {}); });
   $("ouvir-" + tipo).addEventListener("click", () => { SONS[tipo].currentTime = 0; SONS[tipo].play().catch(() => {}); });
 }
