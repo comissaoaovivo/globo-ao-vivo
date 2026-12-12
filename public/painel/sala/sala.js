@@ -325,7 +325,7 @@ function etiqueta(e, lat, lon, t0) {
   const prog = programa(e); if (prog) { const pg = document.createElement("small"); pg.className = "prog"; pg.textContent = prog; d.append(pg); }
   if (VIDEO() && e.tipo === "venda" && (e.pais || "BR").toUpperCase() !== "BR") { const hl = horaLocal(e); if (hl) { const sm = document.createElement("small"); sm.className = "hl"; sm.textContent = "🕒 " + hl; d.append(sm); } }
   if (VIDEO()) for (const x of etiquetas) x.t0 = Math.min(x.t0, t0 - 4.05); // a anterior sai antes: nunca duas etiquetas juntas
-  caixaRot.append(d); etiquetas.push({ d, p: ll(lat, lon, 1.006), t0 });
+  caixaRot.append(d); etiquetas.push({ d, p: ll(lat, lon, 1.006), t0, lat, lon });
 }
 
 // arcos de luz: cada evento "voa" de São Paulo até a cidade de quem clicou
@@ -1637,6 +1637,30 @@ function passoReplay(t) {
 }
 $("b-replay").addEventListener("click", iniciarReplay);
 
+// ---------- Zoom: roda do mouse, dois dedos no celular; dois cliques voltam ao normal ----------
+let zoomU = 1;
+const zoomPara = (f) => { zoomU = clamp(zoomU * f, 0.5, 1.8); agito = performance.now() / 1000; };
+canvas.addEventListener("wheel", (ev) => { ev.preventDefault(); zoomPara(Math.exp(clamp(ev.deltaY, -120, 120) * 0.0015)); }, { passive: false });
+canvas.addEventListener("dblclick", () => { zoomU = 1; agito = performance.now() / 1000; });
+let pinca = 0;
+const distDedos = (ev) => Math.hypot(ev.touches[0].clientX - ev.touches[1].clientX, ev.touches[0].clientY - ev.touches[1].clientY);
+canvas.addEventListener("touchstart", (ev) => { if (ev.touches.length === 2) { pinca = distDedos(ev); arrasto = null; } }, { passive: true });
+canvas.addEventListener("touchmove", (ev) => { if (ev.touches.length !== 2 || !pinca) return; ev.preventDefault(); const d = distDedos(ev); zoomPara(pinca / d); pinca = d; }, { passive: false });
+canvas.addEventListener("touchend", (ev) => { if (ev.touches.length < 2) pinca = 0; }, { passive: true });
+// arrastar com o mouse ou um dedo: gira o globo; ele volta a girar sozinho 3 s depois de soltar
+let arrasto = null, soltouEm = -99;
+canvas.addEventListener("pointerdown", (ev) => { if (ev.button !== 0 || pinca) return; arrasto = { x: ev.clientX, y: ev.clientY, lat: vista.lat, lon: vista.lon, moveu: false, id: ev.pointerId }; });
+addEventListener("pointermove", (ev) => {
+  if (!arrasto || ev.pointerId !== arrasto.id) return;
+  const dx = ev.clientX - arrasto.x, dy = ev.clientY - arrasto.y;
+  if (!arrasto.moveu && Math.abs(dx) + Math.abs(dy) < 5) return;
+  arrasto.moveu = true; agito = performance.now() / 1000;
+  const k = 0.28 * zoomU;
+  vista.lon = ((arrasto.lon - dx * k + 540) % 360) - 180; vista.lat = clamp(arrasto.lat + dy * k, -60, 60);
+});
+const soltar = () => { if (arrasto?.moveu) soltouEm = performance.now() / 1000; arrasto = null; };
+addEventListener("pointerup", soltar); addEventListener("pointercancel", soltar);
+
 // ---------- Desenho ----------
 const vTmp = new THREE.Vector3();
 // economia de bateria: com o globo calmo (sem venda, giro, mergulho ou etiqueta na tela), desenha menos quadros por segundo
@@ -1654,12 +1678,18 @@ function quadro() {
     const k = eIO(clamp((t - giro.t0) / giro.dur, 0, 1));
     vista = { lat: giro.de.lat + (giro.para.lat - giro.de.lat) * k, lon: giro.de.lon + (giro.para.lon - giro.de.lon) * k };
     if (k >= 1) giro = null;
+  } else if (arrasto?.moveu || t - soltouEm < 3) { quadro.tGiro = t; quadro.v = 0; // a pessoa está girando o globo com o mouse ou o dedo
   } else if (VIDEO() && !REDUZIR) { // modo vídeo: o globo gira sem parar, sempre no mesmo sentido e na mesma velocidade
     const dtg = Math.min(0.1, t - (quadro.tGiro || t)); quadro.tGiro = t;
     // tem evento esperando e a cidade está do outro lado: acelera de leve até ela aparecer, depois volta ao ritmo normal
     const esperando = !ocupado && fila.length && fila[0].lon != null && !deFrente(fila[0].lon);
-    quadro.v = (quadro.v ?? GIRO) + ((esperando ? 48 : GIRO) - (quadro.v ?? GIRO)) * Math.min(1, dtg * 2.2);
+    // balão na tela: o globo freia e espera parado, para a etiqueta não escorregar pelo mapa
+    const balao = etiquetas.find((x) => t - x.t0 >= 0 && t - x.t0 < 4.2), comBalao = !!balao;
+    const alvoV = comBalao ? 0 : esperando ? 48 : GIRO;
+    quadro.v = (quadro.v ?? GIRO) + (alvoV - (quadro.v ?? GIRO)) * Math.min(1, dtg * (comBalao ? 6 : 2.2));
     vista.lon = ((vista.lon - quadro.v * dtg + 540) % 360) - 180; vista.lat += (CASA.lat + 4 - vista.lat) * 0.01;
+    // com balão: volta suave até a cidade ficar de frente e segura ali
+    if (balao && balao.lon != null) { const dl = ((balao.lon - vista.lon + 540) % 360) - 180; vista.lon += dl * Math.min(1, dtg * 2.4); }
   } else if (livre() && !REDUZIR) { // parado: volta devagar para o Brasil e balança de leve
     const alvo = { lat: CASA.lat + Math.sin(t * 0.05) * 4, lon: CASA.lon + Math.sin(t * 0.08) * 28 };
     const f = t - quieto > 2 ? 0.006 : 0;
@@ -1672,7 +1702,7 @@ function quadro() {
     const k = (t - mergulho.t0) / mergulho.dur;
     if (k >= 1) mergulho = null; else z *= 1 - mergulho.forca * (k < 0.3 ? eIO(k / 0.3) : k < 0.7 ? 1 : 1 - eIO((k - 0.7) / 0.3));
   }
-  camera.position.z = z;
+  camera.position.z = z * zoomU;
   globo.rotation.set((vista.lat + (VIDEO() ? 3 : OLHAR)) * D2R, -(vista.lon - 150 * (1 - ki)) * D2R, 0); // olha um pouco de cima: as colunas de luz aparecem em pé
   // em tela larga o globo fica no meio do espaço entre as duas colunas
   base.position.x = largo ? (VIDEO() ? 0.3 : 0.02) : 0; base.position.y = largo ? (VIDEO() ? -0.06 : 0.1) : 0.18;
