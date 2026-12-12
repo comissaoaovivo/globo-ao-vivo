@@ -330,21 +330,39 @@ function etiqueta(e, lat, lon, t0) {
 
 // arcos de luz: cada evento "voa" de São Paulo até a cidade de quem clicou
 const ORIGEM = { lat: -23.55, lon: -46.63 }, arcos = [];
+// cidade do dono (⚙ Ajustes > Minha cidade): o cometa de cada venda chega nela, marcada com um brilho fixo
+let casa = null;
+function cidadeDoDono(c) {
+  const ok = c && isFinite(c.lat) && isFinite(c.lon);
+  Object.assign(ORIGEM, ok ? { lat: +c.lat, lon: +c.lon } : { lat: -23.55, lon: -46.63 });
+  if (!ok) { if (casa) casa.visible = false; return; }
+  if (!casa) { casa = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xdff3ff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.85 })); casa.scale.set(0.05, 0.05, 1); globo.add(casa); }
+  casa.visible = true; casa.position.copy(ll(ORIGEM.lat, ORIGEM.lon, 1.004));
+}
 function arco(lat, lon, cor, t0, dur, volta = false) {
+  const cometa = VIDEO(); // venda: um cometa sai da cidade e voa até o dono, sem deixar risco parado no globo
+  if (cometa && !volta) return;
   let a = ll(ORIGEM.lat, ORIGEM.lon).normalize(), b = ll(lat, lon).normalize(); if (volta) [a, b] = [b, a]; // volta: da cidade até o Brasil
   const ang = a.angleTo(b);
   if (ang < 0.015 || dur < 0.2) return;
-  const alt = 0.04 + 0.32 * (ang / Math.PI), pts = [];
+  const alt = cometa ? 0.11 + 0.3 * (ang / Math.PI) : 0.04 + 0.32 * (ang / Math.PI), pts = [];
+  if (cometa) dur = Math.min(dur, 1.5 + ang * 0.45); // perto: voo mais curto
   for (let i = 0; i <= 48; i++) { const u = i / 48; pts.push(a.clone().lerp(b, u).normalize().multiplyScalar(1.004 + alt * Math.sin(Math.PI * u))); }
   const curva = new THREE.CatmullRomCurve3(pts);
-  const m = new THREE.Mesh(new THREE.TubeGeometry(curva, 96, 0.0032, 6), new THREE.ShaderMaterial({
+  const frag = cometa
+    // cometa: só a cauda perto da cabeça aparece, afinando e sumindo atrás dela
+    ? "uniform vec3 cor; uniform float p; uniform float f; varying float u; void main(){ if (u > p) discard; float c = smoothstep(p - 0.36, p, u); c = c*c; gl_FragColor = vec4(mix(cor, vec3(1.0), c*0.75)*(1.0 + 1.6*c), c*f); }"
+    : "uniform vec3 cor; uniform float p; uniform float f; varying float u; void main(){ if (u > p) discard; float cauda = smoothstep(p - 0.28, p, u); gl_FragColor = vec4(cor*(1.0 + 2.2*cauda), (0.22 + 0.78*cauda)*f); }";
+  const m = new THREE.Mesh(new THREE.TubeGeometry(curva, 128, cometa ? 0.0075 : 0.0032, 8), new THREE.ShaderMaterial({
     uniforms: { cor: { value: cor.clone() }, p: { value: 0 }, f: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: "varying float u; void main(){ u = uv.x; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
-    fragmentShader: "uniform vec3 cor; uniform float p; uniform float f; varying float u; void main(){ if (u > p) discard; float cauda = smoothstep(p - 0.28, p, u); gl_FragColor = vec4(cor*(1.0 + 2.2*cauda), (0.22 + 0.78*cauda)*f); }",
+    fragmentShader: frag,
   }));
-  const cabeca = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: cor, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
-  cabeca.scale.set(0.065, 0.065, 1);
-  globo.add(m, cabeca); arcos.push({ m, cabeca, curva, t0, dur });
+  const cabeca = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: cometa ? 0xffffff : cor, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+  cabeca.scale.set(cometa ? 0.11 : 0.065, cometa ? 0.11 : 0.065, 1);
+  let halo = null;
+  if (cometa) { halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: cor, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.7 })); halo.scale.set(0.26, 0.26, 1); globo.add(halo); }
+  globo.add(m, cabeca); arcos.push({ m, cabeca, halo, curva, t0, dur, cometa, cor: cor.clone(), chegou: false });
 }
 // fogos: faíscas subindo da cidade numa venda grande
 const faiscas = [];
@@ -444,6 +462,15 @@ function toque() {
   for (let i = 0; i < n; i++) { const t = i / sr; x[i] = Math.min(1, t / 0.003) * Math.exp(-t * 9) * (Math.sin(2 * Math.PI * 1568 * t) + 0.3 * Math.sin(2 * Math.PI * 3136 * t)); }
   return paraWav(x, 0.35);
 }
+// plim de moeda quando o cometa chega: curto e baixinho, gerado aqui (nenhum arquivo de som)
+function plim() {
+  const sr = 44100, n = Math.floor(sr * 0.5), x = new Float32Array(n);
+  const nota = (t0, f, amp) => { const i0 = Math.floor(t0 * sr);
+    for (let i = i0; i < n; i++) { const t = (i - i0) / sr, env = Math.min(1, t / 0.0015) * Math.exp(-t * 9);
+      x[i] += amp * env * (Math.sin(2 * Math.PI * f * t) + 0.35 * Math.sin(2 * Math.PI * f * 2.76 * t) * Math.exp(-t * 14)); } };
+  nota(0, 2637, 0.7); nota(0.065, 3520, 1);
+  return paraWav(x, 0.5);
+}
 function fanfarra() { // meta batida: quatro notas subindo
   const sr = 44100, n = Math.floor(sr * 2.4), x = new Float32Array(n);
   [[523.25, 0], [659.25, 0.14], [783.99, 0.28], [1046.5, 0.42], [1318.5, 0.42]].forEach(([f, t0]) => {
@@ -487,6 +514,7 @@ function aplicarSonsEscolhidos() {
   SONS.venda = esc("venda", "conquista"); SONS.vendaGrande = esc("venda", "conquista");
 }
 aplicarSonsEscolhidos();
+SONS.moeda = new Audio(plim()); SONS.moeda.volume = 0.3; // bem abaixo do ka-ching
 addEventListener("storage", (ev) => { if (ev.key === "som-clique" || ev.key === "som-venda") { aplicarSonsEscolhidos(); liberado = false; liberar(false); } });
 let somLigado = localStorage.getItem("sala-som") === "1", liberado = false;
 function pintarSom() { $("b-som").innerHTML = somLigado ? (liberado ? '<span class="longo">🔊 Som</span><span class="curto">🔊</span>' : '<span class="longo">🔊 Toque para ativar</span><span class="curto">🔊</span>') : '<span class="longo">🔇 Som</span><span class="curto">🔇</span>'; $("b-som").classList.toggle("on", somLigado && liberado); }
@@ -1296,7 +1324,7 @@ function mostrarVideo(e, venda, forca, rapido) {
     if (venda && forca > 1.4) anel(e.lat, e.lon, cor, t + 1, 2.4, 0.12, true, 0.45);
     etiqueta(e, e.lat, e.lon, t);
     // rota do dinheiro: a comissão "viaja" da cidade da venda até você, na cor da moeda do país
-    if (venda && !REDUZIR) arco(e.lat, e.lon, new THREE.Color(corMoeda(e.pais)), t + 0.5, 1.9, true);
+    if (venda && !REDUZIR) arco(e.lat, e.lon, new THREE.Color(corMoeda(e.pais)), t + 0.5, 2.6, true);
   }
   const cc = venda ? (e.comissao ?? comissaoDe(e) ?? e.valor) : comissaoDe(e);
   somarColuna(e, cc);
@@ -1319,6 +1347,7 @@ async function buscar() {
     if (r.status === 401) { location.href = "/entrar"; return; }
     const d = await r.json();
     if (d.loja) $("nome").textContent = d.loja;
+    cidadeDoDono(d.cidadeDono);
     if (typeof d.comissao === "number") pctComissao = d.comissao;
     if (d.categorias) pctCategorias = d.categorias;
     if (typeof d.meta === "number") meta = d.meta;
@@ -1719,6 +1748,15 @@ function quadro() {
   }
   for (let i = arcos.length - 1; i >= 0; i--) {
     const a = arcos[i], k = (t - a.t0) / a.dur, p = eIO(clamp(k, 0, 1)), fim = clamp((t - a.t0 - a.dur) / 1.2, 0, 1);
+    if (a.cometa) { // a cauda escorre para dentro do destino; ao chegar, o ponto do dono pisca
+      if (k >= 1.3) { globo.remove(a.m, a.cabeca, a.halo); a.m.geometry.dispose(); a.m.material.dispose(); a.cabeca.material.dispose(); a.halo.material.dispose(); arcos.splice(i, 1); continue; }
+      const pc = k < 0 ? 0 : k <= 1 ? p : 1 + (k - 1) * 0.85;
+      a.m.material.uniforms.p.value = Math.max(0.001, pc); a.m.material.uniforms.f.value = k < 0 ? 0 : 1;
+      const pos = a.curva.getPointAt(clamp(p, 0, 1)), vis = k < 0 ? 0 : k < 1 ? 1 : 0;
+      a.cabeca.position.copy(pos); a.halo.position.copy(pos); a.cabeca.material.opacity = vis; a.halo.material.opacity = 0.7 * vis;
+      if (k >= 1 && !a.chegou) { a.chegou = true; acender(ORIGEM.lat, ORIGEM.lon, a.cor, t, 0.07, true); anel(ORIGEM.lat, ORIGEM.lon, a.cor, t, 1.4, 0.09, true, 0.8); tocar("moeda"); }
+      continue;
+    }
     if (fim >= 1) { globo.remove(a.m, a.cabeca); a.m.geometry.dispose(); a.m.material.dispose(); a.cabeca.material.dispose(); arcos.splice(i, 1); continue; }
     a.m.material.uniforms.p.value = Math.max(0.001, p); a.m.material.uniforms.f.value = 1 - fim;
     a.cabeca.position.copy(a.curva.getPointAt(p)); a.cabeca.material.opacity = k < 1 ? 1 : 0;

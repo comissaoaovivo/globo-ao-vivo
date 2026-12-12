@@ -207,7 +207,7 @@ async function listarEventos(req, env) {
   ).bind(inicio).all();
   const cfg = await lerConfig(env);
   return json({ eventos, hoje, vendasDia, comissao: cfg.comissao, categorias: cfg.categorias, meta: cfg.meta, metaDiaR: cfg.metaDiaR, metaMesR: cfg.metaMesR, loja: cfg.nomeLoja || env.NOME_LOJA || "",
-    aparencia: { tema: cfg.tema || "real", cor: cfg.cor || "", logoV: cfg.logoV || 0 }, vapid: env.VAPID_PUBLICA || "", agora: Date.now() });
+    aparencia: { tema: cfg.tema || "real", cor: cfg.cor || "", logoV: cfg.logoV || 0 }, cidadeDono: cfg.cidadeDono || null, vapid: env.VAPID_PUBLICA || "", agora: Date.now() });
 }
 
 // ---------- Ajustes, comissão e histórico ----------
@@ -270,6 +270,8 @@ async function salvarAjustes(req, env) {
   if ("tema" in d && ["real", "noite", "dia", "neon"].includes(d.tema)) cfg.tema = d.tema;
   if ("cor" in d) cfg.cor = /^#[0-9a-f]{6}$/i.test(String(d.cor)) ? String(d.cor).toLowerCase() : "";
   if ("nomeLoja" in d) cfg.nomeLoja = String(d.nomeLoja || "").replace(/[<>]/g, "").trim().slice(0, 40);
+  // cidade do dono: onde o cometa de cada venda chega (vazio = São Paulo)
+  if ("cidadeDono" in d) { const c = d.cidadeDono || {}, lat = +c.lat, lon = +c.lon; cfg.cidadeDono = c.nome && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { nome: String(c.nome).replace(/[<>]/g, "").slice(0, 40), lat, lon } : null; }
   if ("logo" in d) {
     const logo = String(d.logo || "");
     if (!logo) { await env.DB.prepare("DELETE FROM ajustes WHERE chave = 'logo'").run(); cfg.logoV = 0; }

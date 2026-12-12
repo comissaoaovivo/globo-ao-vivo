@@ -749,6 +749,7 @@ async function carregarHistorico() {
   document.body.classList.toggle("equipe", d.papel === "equipe");
   if (d.papel !== "equipe") carregarVendasAuto().catch(() => {});
   $("ap-nome").value = cfg.nomeLoja || "";
+  if ($("ap-cidade")) { if ($("ap-cidade").options.length < 2) CIDADES_DONO.forEach((c, i) => $("ap-cidade").add(new Option(c[0], String(i)))); const i = CIDADES_DONO.findIndex((c) => cfg.cidadeDono && c[0] === cfg.cidadeDono.nome); $("ap-cidade").value = i >= 0 ? String(i) : ""; }
   $("h-papel").hidden = d.papel !== "equipe";
 
   // vários sites: filtro
@@ -1352,9 +1353,12 @@ function aplicarAparencia(a) {
     $("ap-cor").value = cor;
   }
 }
+// cidades para o ajuste "Minha cidade": capitais e algumas grandes do interior
+const CIDADES_DONO = [["São Paulo, SP",-23.55,-46.63],["Rio de Janeiro, RJ",-22.91,-43.17],["Belo Horizonte, MG",-19.92,-43.94],["Brasília, DF",-15.79,-47.88],["Salvador, BA",-12.97,-38.5],["Fortaleza, CE",-3.72,-38.54],["Recife, PE",-8.05,-34.88],["Curitiba, PR",-25.43,-49.27],["Porto Alegre, RS",-30.03,-51.23],["Manaus, AM",-3.12,-60.02],["Belém, PA",-1.46,-48.5],["Goiânia, GO",-16.69,-49.26],["Florianópolis, SC",-27.6,-48.55],["Vitória, ES",-20.32,-40.34],["Natal, RN",-5.79,-35.21],["João Pessoa, PB",-7.12,-34.86],["Maceió, AL",-9.67,-35.74],["Aracaju, SE",-10.91,-37.07],["Teresina, PI",-5.09,-42.8],["São Luís, MA",-2.53,-44.3],["Campo Grande, MS",-20.47,-54.62],["Cuiabá, MT",-15.6,-56.1],["Porto Velho, RO",-8.76,-63.9],["Macapá, AP",0.03,-51.07],["Boa Vista, RR",2.82,-60.67],["Rio Branco, AC",-9.97,-67.81],["Palmas, TO",-10.18,-48.33],["Campinas, SP",-22.91,-47.06],["Ribeirão Preto, SP",-21.18,-47.81],["Uberlândia, MG",-18.92,-48.28],["Londrina, PR",-23.31,-51.16],["Joinville, SC",-26.3,-48.85]];
 $("ap-form")?.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const corpo = { tema: $("ap-tema").value, cor: $("ap-cor").value === "#2bff88" ? "" : $("ap-cor").value, nomeLoja: $("ap-nome").value };
+  if ($("ap-cidade")) { const c = CIDADES_DONO[+$("ap-cidade").value]; corpo.cidadeDono = $("ap-cidade").value !== "" && c ? { nome: c[0], lat: c[1], lon: c[2] } : null; }
   if (logoNovo !== null) corpo.logo = logoNovo;
   const r = await fetch("/api/ajustes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(corpo) });
   const d = await r.json().catch(() => ({}));
